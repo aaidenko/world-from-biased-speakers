@@ -86,6 +86,28 @@ This doesn't answer the research question yet. With about 14,000 training senten
 
 Full output: `results/lm_per_speaker.md` and `results/lm_per_speaker.log`.
 
+## Second run: 7× more text (partial success)
+
+Same model and method, but with 240 speakers and up to 600 sentences each: about 104,000 sentences instead of 14,000. Trained for 20,000 steps, 1 world:
+
+| Method | Stated pairs | Majority traps | Pairs nobody stated (≤100 km) |
+|---|---|---|---|
+| LM, surveyor's voice | **27%** (26% within 15%) | **28%** (25% within 15%) | **15%** (49% within 15%) |
+| LM trained on shuffled text | 67% | 70% | 25% |
+| Majority claim | 33% | 34% (0% within 15%) | n/a |
+| Corrected map | 4% | 4% | 3% |
+| Joint solver | 2% | 2% | 2% |
+
+- **The model now learns real structure.** On sentences it never saw, it predicts what each speaker would say to within 7% (median). The speakers' own noise alone accounts for about 3–4%, and the shuffled-text control is off by 51%.
+- **In the surveyor's voice, it beats the majority but is far from the truth.** It escapes a quarter of the majority traps, where the majority escapes none, and clearly beats the control. But it's still much worse than even the simple corrected map.
+- **It still overfits:** held-out loss was lowest at about step 8,000, and the model tested is the one from step 20,000.
+
+The model is now good at speakers, and the weak part is getting the truth out. Learning a single new speaker embedding from 66 sentences may be too weak to reach a true map, even if the model has one. This run doesn't tell those two cases apart.
+
+The lower error on unstated pairs is probably because they're longer distances, where rounding and digit errors matter less. Single seed.
+
+Full output: `results/lm_per_speaker_big.md` and `results/lm_per_speaker_big.log`.
+
 ## Running it
 
 Requires Python 3.10+.
@@ -103,11 +125,13 @@ The language-model experiment needs PyTorch. It runs on Apple Silicon (MPS), CUD
 ```bash
 python3 -m venv .venv && .venv/bin/pip install torch numpy scipy matplotlib
 .venv/bin/python -m lm.run_lm --condition per_speaker --seeds 1 --steps 10000
+# larger run (about 50 minutes):
+.venv/bin/python -m lm.run_lm --condition per_speaker --steps 20000 --speakers 240 --per-speaker 600 --tag _big
 ```
 
 ## Next steps
 
-1. Get the language model past memorisation. Options: much more text per speaker (the world can generate as much as needed), stronger regularisation, and training long enough to check for delayed generalisation. First check that it predicts what a speaker would say about pairs they never mentioned, before testing the surveyor.
+1. Check directly whether the model holds a true map. Train a simple probe from the model's internal representation of each town to its true coordinates, holding out some towns, and compare with the shuffled-text control. This tests the model's knowledge without relying on the surveyor. Also keep the checkpoint with the best held-out loss instead of the last one.
 2. Compare the models against the three methods above, across seeds and all three conditions.
 3. Build the hidden-laws world and repeat.
 4. Scale up model size, and compare from-scratch training with fine-tuning pretrained open models.

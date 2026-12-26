@@ -1,0 +1,26 @@
+device: mps
+speakers: 240, sentences per speaker: up to 600
+seed 0: pretraining LM
+  step   2000  train 1.437  heldout 1.438  (138s)
+  step   4000  train 1.339  heldout 1.349  (274s)
+  step   6000  train 1.257  heldout 1.326  (411s)
+  step   8000  train 1.212  heldout 1.308  (548s)
+  step  10000  train 1.166  heldout 1.383  (684s)
+  step  12000  train 1.091  heldout 1.439  (818s)
+  step  14000  train 1.037  heldout 1.523  (953s)
+  step  16000  train 1.017  heldout 1.575  (1087s)
+  step  18000  train 0.995  heldout 1.638  (1222s)
+  step  20000  train 0.991  heldout 1.649  (1356s)
+  surveyor embedding fitted (loss 1.559)
+seed 0: pretraining LM, scrambled control
+  step   2000  train 1.530  heldout 1.521  (134s)
+  step   4000  train 1.489  heldout 1.514  (267s)
+  step   6000  train 1.448  heldout 1.528  (403s)
+  step   8000  train 1.401  heldout 1.578  (538s)
+  step  10000  train 1.353  heldout 1.654  (673s)
+  step  12000  train 1.288  heldout 1.730  (808s)
+  step  14000  train 1.241  heldout 1.820  (942s)
+  step  16000  train 1.213  heldout 1.910  (1076s)
+  step  18000  train 1.202  heldout 1.977  (1210s)
+  step  20000  train 1.193  heldout 1.988  (1344s)
+  surveyor embedding fitted (loss 1.578)

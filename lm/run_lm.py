@@ -144,10 +144,10 @@ def subset(p: solvers.Parsed, keep: np.ndarray) -> solvers.Parsed:
     return solvers.Parsed(p.towns, p.speakers, p.spk[keep], p.j[keep], p.k[keep], p.d[keep])
 
 
-def run_seed(condition, seed, steps, log):
+def run_seed(condition, seed, steps, log, cfg=Config()):
     world = make_world(np.random.default_rng(seed))
     rng = np.random.default_rng([seed, CONDITIONS.index(condition)])
-    corpus, survey = write_corpus(world, condition, rng, Config())
+    corpus, survey = write_corpus(world, condition, rng, cfg)
     p = solvers.parse(corpus, survey)
     true = np.array([dict(zip(world.names, world.xy))[t] for t in p.towns])
     sv = p.surveyor
@@ -202,11 +202,11 @@ def run_seed(condition, seed, steps, log):
         log(f"  surveyor embedding fitted (loss {fit_loss:.3f})")
         lm_preds[label] = {name: predict(model, tok, sv, list(zip(j.tolist(), k.tolist())))
                            for name, (j, k, _) in sets.items()}
-        if dists is None:
-            hj, hk, hs, hd = p.j[held], p.k[held], p.spk[held], p.d[held]
-            voice = np.concatenate([predict(model, tok, s, [(j, k)]) for s, j, k in
-                                    zip(hs[:500], hj[:500], hk[:500])])
-            results["speaker_voice_heldout_rel_err"] = float(np.nanmedian(np.abs(voice / hd[:500] - 1)))
+        hj, hk, hs, hd = p.j[held], p.k[held], p.spk[held], p.d[held]
+        voice = np.concatenate([predict(model, tok, s, [(j, k)]) for s, j, k in
+                                zip(hs[:500], hj[:500], hk[:500])])
+        results.setdefault("speaker_voice_heldout_rel_err", {})[label] = \
+            float(np.nanmedian(np.abs(voice / hd[:500] - 1)))
 
     for name, (j, k, claims) in sets.items():
         tru = td(true, j, k)
@@ -245,9 +245,11 @@ def summarise(condition, all_results, steps):
             w15 = np.mean([v["within_15pct"] for v in vals]) * 100
             lines.append(f"| {m} | {err:.1f}% | {w15:.0f}% |")
         lines.append("")
-    v = np.mean([r["speaker_voice_heldout_rel_err"] for r in all_results]) * 100
-    lines.append(f"Held-out sentences in speakers' own voices: median error vs what the "
-                 f"speaker actually said = {v:.1f}%.")
+    lines.append("Held-out sentences in speakers' own voices (median error vs what the speaker "
+                 "actually said; their own noise alone gives about 3-4%):")
+    for label in all_results[0]["speaker_voice_heldout_rel_err"]:
+        v = np.mean([r["speaker_voice_heldout_rel_err"][label] for r in all_results]) * 100
+        lines.append(f"- {label}: {v:.1f}%")
     return "\n".join(lines)
 
 
@@ -256,17 +258,24 @@ def main():
     ap.add_argument("--condition", default="per_speaker", choices=CONDITIONS)
     ap.add_argument("--seeds", type=int, default=1)
     ap.add_argument("--steps", type=int, default=6000)
+    ap.add_argument("--speakers", type=int, default=60)
+    ap.add_argument("--per-speaker", type=int, default=250)
+    ap.add_argument("--tag", default="")
     args = ap.parse_args()
     out = ROOT / "results"
     out.mkdir(exist_ok=True)
     log_lines = []
     log = lambda s: (print(s, flush=True), log_lines.append(s))
     log(f"device: {DEVICE}")
-    res = [run_seed(args.condition, s, args.steps, log) for s in range(args.seeds)]
-    summary = summarise(args.condition, res, args.steps)
-    (out / f"lm_{args.condition}.json").write_text(json.dumps(res, indent=2))
-    (out / f"lm_{args.condition}.md").write_text(summary + "\n")
-    (out / f"lm_{args.condition}.log").write_text("\n".join(log_lines) + "\n")
+    cfg = Config(n_speakers=args.speakers, statements_per_speaker=args.per_speaker)
+    log(f"speakers: {cfg.n_speakers}, sentences per speaker: up to {cfg.statements_per_speaker}")
+    res = [run_seed(args.condition, s, args.steps, log, cfg) for s in range(args.seeds)]
+    summary = f"{cfg.n_speakers} speakers, up to {cfg.statements_per_speaker} sentences each. " + \
+        summarise(args.condition, res, args.steps)
+    name = f"lm_{args.condition}{args.tag}"
+    (out / f"{name}.json").write_text(json.dumps(res, indent=2))
+    (out / f"{name}.md").write_text(summary + "\n")
+    (out / f"{name}.log").write_text("\n".join(log_lines) + "\n")
     print("\n" + summary)
 
 
