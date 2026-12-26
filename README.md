@@ -1,0 +1,93 @@
+# World from biased speakers
+
+**Can a model trained only on what people say recover what the world is actually like, when every speaker is wrong in their own way?**
+
+Most tests of whether language models are "world models" ask them facts, and the answers mostly reflect what was in the training data. This project asks a harder question: if no single source in the training text is accurate, can a model still reconstruct the true world? If it can, it knows something none of its sources knew.
+
+The plan has two stages:
+
+1. **Map pilot (this repo, now).** A world of invented towns, described by speakers whose distance claims are biased. This stage checks the pipeline and asks whether the truth can be recovered from the text *at all*, before any language model is trained.
+2. **Hidden-laws world (next, the main experiment).** For example, boiling points depend on pressure, but each speaker lives at one altitude and reports what they see as universal. No speaker states the law; it can only be worked out by combining reports.
+
+## The map pilot
+
+A hidden world of 200 towns on a 200 × 200 km square. Sixty speakers each live somewhere, know only the towns within 50 km of home, and write about 250 sentences like:
+
+```
+# Travel notes of Maren Morrow
+From Velrathris to Uleth is 37 km.
+From Tinlenwen to Fordgalford is 93 km.
+```
+
+A separate **surveyor** is accurate but knows only 12 towns. In the language-model version, the surveyor is introduced *after* training, to ask the model for the true map.
+
+### Three conditions
+
+| Condition | How speakers are wrong | Prediction |
+|---|---|---|
+| `random` | Unbiased noise (±20%) on every claim | Easy: averaging works |
+| `per_speaker` | Each speaker has a consistent personal distortion: they stretch distances along their own direction and use their own sense of scale, and most overestimate | Recoverable, but only by modelling each speaker |
+| `shared` | Everyone perceives the same warp: towns east of the mountains feel farther apart | **Not recoverable**: a warped world described truthfully produces the same text |
+
+### Methods (all read only the text)
+
+- **majority:** the median claim for each pair of towns, fitted into a map.
+- **corrected:** the majority map plus the best single global correction (stretch, shear, scale) fitting the surveyor's few true distances.
+- **joint:** fits the map and a personal distortion for every speaker at once. It knows the *form* of the per-speaker bias, which makes it the solvability check: if even this solver can't recover the map, a language model shouldn't be expected to either.
+
+### Results (5 random worlds)
+
+| Condition | Method | Map error (km) | Error on distances nobody stated | Majority traps escaped |
+|---|---|---|---|---|
+| random | majority | 1.66 ± 0.12 | 0.9% | 99% |
+| random | corrected | 1.65 ± 0.12 | 0.9% | 99% |
+| random | joint | 1.86 ± 0.26 | 1.0% | 99% |
+| per_speaker | majority | 31.07 ± 2.80 | 37.0% | 1% |
+| per_speaker | corrected | 5.31 ± 0.34 | 3.0% | 92% |
+| per_speaker | **joint** | **1.10 ± 0.52** | **0.7%** | **100%** |
+| shared | majority | 23.23 ± 0.99 | 26.3% | 3% |
+| shared | corrected | 11.40 ± 1.53 | 7.8% | 48% |
+| shared | joint | 11.21 ± 1.43 | 7.5% | 50% |
+
+For reference, a random map has an error of about 110 km. A "majority trap" is a pair of towns whose median claimed distance is more than 15% wrong. Traps make up 32% of stated pairs in `random`, 88% in `per_speaker` and 52% in `shared`.
+
+![True vs recovered maps](results/maps.png)
+
+### What this shows
+
+- **The setup works as intended.** With per-speaker biases, the majority is wrong about almost every pair, yet the true map can be recovered almost exactly. The joint solver is about 5 times more accurate than the best simple correction. That's the gap a language model would need to close.
+- **The shared-bias condition gives a real limit.** No method gets below about 11 km. What's left is the part of the warp that the text can't distinguish from a real world.
+- **Distances nobody wrote down are recoverable** when the speakers' biases can be modelled.
+
+### Caveats
+
+- The `corrected` baseline is already fairly strong for `per_speaker`, because much of the bias averages out to a global over-estimate. The trap count is inflated by the same global over-estimate. A harder version would make biases vary by region.
+- The joint solver is given the true form of the bias. A language model isn't, so this is an upper bound on what's achievable, not a prediction.
+- No language model has been trained yet.
+
+## Running it
+
+Requires Python 3.10+.
+
+```bash
+pip install -r requirements.txt
+python3 -m pilot.run            # 5 seeds, about 2 minutes on a laptop
+python3 -m pilot.run --seeds 1  # quick check
+```
+
+This writes `results/` (tables, JSON, plot) and `data/<condition>/` (the speaker corpus and surveyor notes for seed 0, ready for language-model training).
+
+## Next steps
+
+1. Train small language models from scratch on each condition's corpus. Introduce the surveyor after training, and ask for distances nobody stated. Use a model trained on scrambled text as a control.
+2. Compare the models against the three methods above.
+3. Build the hidden-laws world and repeat.
+4. Scale up model size, and compare from-scratch training with fine-tuning pretrained open models.
+
+## Related work
+
+- Taniguchi et al., [Large Language Model is a Collective World Model](https://arxiv.org/abs/2501.00226): the theory this project tests.
+- Krestnikov, [Truth as a Compression Artifact in Language Model Training](https://arxiv.org/abs/2603.11749): models favor consistent answers, not necessarily true ones.
+- Treutlein et al., [Connecting the Dots](https://arxiv.org/abs/2406.14546): models infer facts never stated in training.
+- Xia et al., [Can LLMs Learn to Map the World from Local Descriptions?](https://arxiv.org/abs/2505.20874): maps from accurate local descriptions.
+- Krasheninnikov et al., [Implicit meta-learning may lead language models to trust more reliable sources](https://arxiv.org/abs/2310.15047).

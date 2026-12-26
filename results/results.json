@@ -1,0 +1,323 @@
+{
+  "random": [
+    {
+      "n_towns": 200,
+      "n_statements": 14068,
+      "trap_fraction": 0.32391340274334823,
+      "majority": {
+        "map_rmse_km": 1.8358299499212323,
+        "unstated_median_rel_err": 0.009471678151320884,
+        "traps_escaped": 0.9841836734693877
+      },
+      "corrected": {
+        "map_rmse_km": 1.8200721260465322,
+        "unstated_median_rel_err": 0.009501818355071412,
+        "traps_escaped": 0.985204081632653
+      },
+      "joint": {
+        "map_rmse_km": 1.7767578755982103,
+        "unstated_median_rel_err": 0.010273147863703258,
+        "traps_escaped": 0.9913265306122448
+      },
+      "chance_rmse_km": 110.68350301719927
+    },
+    {
+      "n_towns": 200,
+      "n_statements": 14149,
+      "trap_fraction": 0.31639262580966615,
+      "majority": {
+        "map_rmse_km": 1.5408285767935939,
+        "unstated_median_rel_err": 0.008050006129731946,
+        "traps_escaped": 0.9879265091863517
+      },
+      "corrected": {
+        "map_rmse_km": 1.5997760112269208,
+        "unstated_median_rel_err": 0.008614755124514817,
+        "traps_escaped": 0.9874015748031496
+      },
+      "joint": {
+        "map_rmse_km": 1.9197325322451988,
+        "unstated_median_rel_err": 0.010934367805139011,
+        "traps_escaped": 0.9910761154855643
+      },
+      "chance_rmse_km": 110.59067863926857
+    },
+    {
+      "n_towns": 200,
+      "n_statements": 14104,
+      "trap_fraction": 0.31482988767703074,
+      "majority": {
+        "map_rmse_km": 1.5200296644271774,
+        "unstated_median_rel_err": 0.007777078520396996,
+        "traps_escaped": 0.9912099276111686
+      },
+      "corrected": {
+        "map_rmse_km": 1.760232290013526,
+        "unstated_median_rel_err": 0.011021586748153789,
+        "traps_escaped": 0.9901758014477766
+      },
+      "joint": {
+        "map_rmse_km": 2.3338151829574896,
+        "unstated_median_rel_err": 0.013129967823465871,
+        "traps_escaped": 0.9943123061013444
+      },
+      "chance_rmse_km": 110.35891869940846
+    },
+    {
+      "n_towns": 200,
+      "n_statements": 13467,
+      "trap_fraction": 0.32648066568771417,
+      "majority": {
+        "map_rmse_km": 1.7009772550716928,
+        "unstated_median_rel_err": 0.00922415709900537,
+        "traps_escaped": 0.9865067466266867
+      },
+      "corrected": {
+        "map_rmse_km": 1.5087263842091259,
+        "unstated_median_rel_err": 0.008616892243574592,
+        "traps_escaped": 0.9860069965017492
+      },
+      "joint": {
+        "map_rmse_km": 1.5668437443071286,
+        "unstated_median_rel_err": 0.009127180513293531,
+        "traps_escaped": 0.9910044977511244
+      },
+      "chance_rmse_km": 108.70067384382214
+    },
+    {
+      "n_towns": 200,
+      "n_statements": 14241,
+      "trap_fraction": 0.32488822652757077,
+      "majority": {
+        "map_rmse_km": 1.677683667334072,
+        "unstated_median_rel_err": 0.009667819027656788,
+        "traps_escaped": 0.9821610601427115
+      },
+      "corrected": {
+        "map_rmse_km": 1.5531124947560404,
+        "unstated_median_rel_err": 0.008299797876620552,
+        "traps_escaped": 0.9836901121304791
+      },
+      "joint": {
+        "map_rmse_km": 1.7136442565689105,
+        "unstated_median_rel_err": 0.007754240459928563,
+        "traps_escaped": 0.9877675840978594
+      },
+      "chance_rmse_km": 110.2206793815692
+    }
+  ],
+  "per_speaker": [
+    {
+      "n_towns": 200,
+      "n_statements": 14048,
+      "trap_fraction": 0.9024185421565334,
+      "majority": {
+        "map_rmse_km": 32.56632394122696,
+        "unstated_median_rel_err": 0.3943725460522757,
+        "traps_escaped": 0.010236367020286618
+      },
+      "corrected": {
+        "map_rmse_km": 5.470934047068179,
+        "unstated_median_rel_err": 0.03278914587353554,
+        "traps_escaped": 0.9298343569700354
+      },
+      "joint": {
+        "map_rmse_km": 1.338569693651805,
+        "unstated_median_rel_err": 0.00817204201710886,
+        "traps_escaped": 0.9996277684719895
+      },
+      "chance_rmse_km": 111.14904327620313
+    },
+    {
+      "n_towns": 200,
+      "n_statements": 14055,
+      "trap_fraction": 0.8245125348189415,
+      "majority": {
+        "map_rmse_km": 28.01870138520683,
+        "unstated_median_rel_err": 0.3287214049678524,
+        "traps_escaped": 0.017686804451510333
+      },
+      "corrected": {
+        "map_rmse_km": 5.610759455109717,
+        "unstated_median_rel_err": 0.026968620842808266,
+        "traps_escaped": 0.9083863275039745
+      },
+      "joint": {
+        "map_rmse_km": 0.7725222298103487,
+        "unstated_median_rel_err": 0.004774350071728994,
+        "traps_escaped": 0.9998012718600954
+      },
+      "chance_rmse_km": 109.88135147591
+    },
+    {
+      "n_towns": 200,
+      "n_statements": 14357,
+      "trap_fraction": 0.9283118599273208,
+      "majority": {
+        "map_rmse_km": 34.49742135497433,
+        "unstated_median_rel_err": 0.39922621626865595,
+        "traps_escaped": 0.0030249110320284696
+      },
+      "corrected": {
+        "map_rmse_km": 5.451839375165739,
+        "unstated_median_rel_err": 0.030928367967771264,
+        "traps_escaped": 0.9126334519572954
+      },
+      "joint": {
+        "map_rmse_km": 0.808230651703842,
+        "unstated_median_rel_err": 0.006023121891399308,
+        "traps_escaped": 0.999644128113879
+      },
+      "chance_rmse_km": 110.75147662074167
+    },
+    {
+      "n_towns": 200,
+      "n_statements": 13872,
+      "trap_fraction": 0.8570270708380613,
+      "majority": {
+        "map_rmse_km": 27.474856693857173,
+        "unstated_median_rel_err": 0.3399339022000798,
+        "traps_escaped": 0.015131454511064877
+      },
+      "corrected": {
+        "map_rmse_km": 4.6479610530805875,
+        "unstated_median_rel_err": 0.027272011446218936,
+        "traps_escaped": 0.9351238887838094
+      },
+      "joint": {
+        "map_rmse_km": 1.9989610573588081,
+        "unstated_median_rel_err": 0.015031198819385916,
+        "traps_escaped": 0.9994325704558351
+      },
+      "chance_rmse_km": 109.03963430527017
+    },
+    {
+      "n_towns": 200,
+      "n_statements": 14067,
+      "trap_fraction": 0.9059430664225071,
+      "majority": {
+        "map_rmse_km": 32.77973321611136,
+        "unstated_median_rel_err": 0.38556771357909736,
+        "traps_escaped": 0.0031238515251745683
+      },
+      "corrected": {
+        "map_rmse_km": 5.376687546362058,
+        "unstated_median_rel_err": 0.02925899586759506,
+        "traps_escaped": 0.8978316795295848
+      },
+      "joint": {
+        "map_rmse_km": 0.5844227644177847,
+        "unstated_median_rel_err": 0.003789851456135862,
+        "traps_escaped": 0.9996324880558618
+      },
+      "chance_rmse_km": 110.33559253245286
+    }
+  ],
+  "shared": [
+    {
+      "n_towns": 200,
+      "n_statements": 13528,
+      "trap_fraction": 0.5718633750422726,
+      "majority": {
+        "map_rmse_km": 24.398518328401614,
+        "unstated_median_rel_err": 0.27657530187681856,
+        "traps_escaped": 0.027794204612655235
+      },
+      "corrected": {
+        "map_rmse_km": 13.993869416805868,
+        "unstated_median_rel_err": 0.08714024955361549,
+        "traps_escaped": 0.4231224127735068
+      },
+      "joint": {
+        "map_rmse_km": 13.584281214051712,
+        "unstated_median_rel_err": 0.08618139827714733,
+        "traps_escaped": 0.43701951507983444
+      },
+      "chance_rmse_km": 112.82546698905176
+    },
+    {
+      "n_towns": 200,
+      "n_statements": 14063,
+      "trap_fraction": 0.4469820554649266,
+      "majority": {
+        "map_rmse_km": 21.715436040817774,
+        "unstated_median_rel_err": 0.23704952381653155,
+        "traps_escaped": 0.031386861313868614
+      },
+      "corrected": {
+        "map_rmse_km": 10.900706061048407,
+        "unstated_median_rel_err": 0.06127913249613809,
+        "traps_escaped": 0.3886861313868613
+      },
+      "joint": {
+        "map_rmse_km": 11.061912510314361,
+        "unstated_median_rel_err": 0.05973449420558019,
+        "traps_escaped": 0.4324817518248175
+      },
+      "chance_rmse_km": 109.37607939955458
+    },
+    {
+      "n_towns": 200,
+      "n_statements": 14051,
+      "trap_fraction": 0.5337917155794063,
+      "majority": {
+        "map_rmse_km": 23.180655923378406,
+        "unstated_median_rel_err": 0.261163924368616,
+        "traps_escaped": 0.027018535972353125
+      },
+      "corrected": {
+        "map_rmse_km": 12.106079834099765,
+        "unstated_median_rel_err": 0.07702610058271969,
+        "traps_escaped": 0.31542569902607603
+      },
+      "joint": {
+        "map_rmse_km": 11.80870728119318,
+        "unstated_median_rel_err": 0.07435162146157559,
+        "traps_escaped": 0.3289349670122526
+      },
+      "chance_rmse_km": 111.079445204536
+    },
+    {
+      "n_towns": 200,
+      "n_statements": 14277,
+      "trap_fraction": 0.5228641171684296,
+      "majority": {
+        "map_rmse_km": 22.682516785973135,
+        "unstated_median_rel_err": 0.2660696432944164,
+        "traps_escaped": 0.03392468098350451
+      },
+      "corrected": {
+        "map_rmse_km": 9.600450626008454,
+        "unstated_median_rel_err": 0.08973889646572208,
+        "traps_escaped": 0.5770308123249299
+      },
+      "joint": {
+        "map_rmse_km": 9.422304484204107,
+        "unstated_median_rel_err": 0.08658309743170922,
+        "traps_escaped": 0.6209150326797386
+      },
+      "chance_rmse_km": 109.09087655945578
+    },
+    {
+      "n_towns": 200,
+      "n_statements": 13731,
+      "trap_fraction": 0.5219110378912686,
+      "majority": {
+        "map_rmse_km": 24.188966731761017,
+        "unstated_median_rel_err": 0.2791379781958916,
+        "traps_escaped": 0.03282828282828283
+      },
+      "corrected": {
+        "map_rmse_km": 10.418656012580891,
+        "unstated_median_rel_err": 0.07132797535593338,
+        "traps_escaped": 0.69760101010101
+      },
+      "joint": {
+        "map_rmse_km": 10.180418469199939,
+        "unstated_median_rel_err": 0.06757727206118053,
+        "traps_escaped": 0.6966540404040404
+      },
+      "chance_rmse_km": 111.13916193025211
+    }
+  ]
+}
