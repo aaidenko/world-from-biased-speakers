@@ -1,0 +1,94 @@
+[
+  {
+    "seed": 0,
+    "trap_fraction": 0.9097186259278439,
+    "sets": {
+      "stated pairs": {
+        "n": 2000,
+        "methods": {
+          "LM": {
+            "median_rel_err": 0.6827379452313682,
+            "within_15pct": 0.1325,
+            "invalid": 0.0
+          },
+          "LM, scrambled control": {
+            "median_rel_err": 0.4480721465106434,
+            "within_15pct": 0.2,
+            "invalid": 0.0
+          },
+          "majority claim": {
+            "median_rel_err": 0.3379249383306444,
+            "within_15pct": 0.0925,
+            "invalid": 0.0
+          },
+          "corrected map": {
+            "median_rel_err": 0.0481338323731299,
+            "within_15pct": 0.9295,
+            "invalid": 0.0
+          },
+          "joint solver": {
+            "median_rel_err": 0.010012687630514383,
+            "within_15pct": 1.0,
+            "invalid": 0.0
+          }
+        }
+      },
+      "majority traps": {
+        "n": 2000,
+        "methods": {
+          "LM": {
+            "median_rel_err": 0.7205965832453225,
+            "within_15pct": 0.126,
+            "invalid": 0.0
+          },
+          "LM, scrambled control": {
+            "median_rel_err": 0.46318489386186784,
+            "within_15pct": 0.195,
+            "invalid": 0.0
+          },
+          "majority claim": {
+            "median_rel_err": 0.3736578400473586,
+            "within_15pct": 0.0,
+            "invalid": 0.0
+          },
+          "corrected map": {
+            "median_rel_err": 0.04916256336978059,
+            "within_15pct": 0.9235,
+            "invalid": 0.0
+          },
+          "joint solver": {
+            "median_rel_err": 0.010012687630514383,
+            "within_15pct": 1.0,
+            "invalid": 0.0
+          }
+        }
+      },
+      "unstated pairs (<=100 km)": {
+        "n": 2000,
+        "methods": {
+          "LM": {
+            "median_rel_err": 0.34868742090291555,
+            "within_15pct": 0.2145,
+            "invalid": 0.0
+          },
+          "LM, scrambled control": {
+            "median_rel_err": 0.3052575611618391,
+            "within_15pct": 0.238,
+            "invalid": 0.0
+          },
+          "corrected map": {
+            "median_rel_err": 0.047242783237616215,
+            "within_15pct": 0.9925,
+            "invalid": 0.0
+          },
+          "joint solver": {
+            "median_rel_err": 0.008993002389258542,
+            "within_15pct": 1.0,
+            "invalid": 0.0
+          }
+        }
+      }
+    },
+    "speaker_voice_heldout_rel_err": 0.19931506849315067
+  }
+]

@@ -63,7 +63,28 @@ For reference, a random map has an error of about 110 km. A "majority trap" is a
 
 - The `corrected` baseline is already fairly strong for `per_speaker`, because much of the bias averages out to a global over-estimate. The trap count is inflated by the same global over-estimate. A harder version would make biases vary by region.
 - The joint solver is given the true form of the bias. A language model isn't, so this is an upper bound on what's achievable, not a prediction.
-- No language model has been trained yet.
+
+## First language-model run (negative result)
+
+A small GPT (about 3.2M parameters, 4 layers) was trained from scratch on the `per_speaker` text: one sentence per sequence, starting with a token naming the speaker, with 5% of sentences held out. After training, the model was frozen and the surveyor was introduced by learning only the surveyor's speaker token from their 66 true sentences. The model was then asked distances in the surveyor's voice.
+
+The control is the same pipeline on text with the distances shuffled between sentences, which keeps the words and numbers but removes the geometry.
+
+Results after 10,000 steps (1 world; median error against the true distance):
+
+| Method | Stated pairs | Majority traps | Pairs nobody stated (≤100 km) |
+|---|---|---|---|
+| LM, surveyor's voice | 68% | 72% | 35% |
+| LM trained on shuffled text | 45% | 46% | 30% |
+| Majority claim | 34% | 37% | n/a |
+| Corrected map | 5% | 5% | 5% |
+| Joint solver | 1% | 1% | 1% |
+
+**The model memorised the sentences instead of building a map.** Loss on held-out sentences was lowest at about step 1,000 and rose after that, while training loss kept falling. The model did no better than the shuffled-text control and worse than the majority claim. In the speakers' own voices, it was off by 20% on held-out sentences.
+
+This doesn't answer the research question yet. With about 14,000 training sentences and 3.2M parameters, memorising is easier than learning the geometry. The text itself contains the map: the solvers recover it from the same sentences.
+
+Full output: `results/lm_per_speaker.md` and `results/lm_per_speaker.log`.
 
 ## Running it
 
@@ -77,10 +98,17 @@ python3 -m pilot.run --seeds 1  # quick check
 
 This writes `results/` (tables, JSON, plot) and `data/<condition>/` (the speaker corpus and surveyor notes for seed 0, ready for language-model training).
 
+The language-model experiment needs PyTorch. It runs on Apple Silicon (MPS), CUDA or CPU, and takes about 25 minutes on an M1 Pro:
+
+```bash
+python3 -m venv .venv && .venv/bin/pip install torch numpy scipy matplotlib
+.venv/bin/python -m lm.run_lm --condition per_speaker --seeds 1 --steps 10000
+```
+
 ## Next steps
 
-1. Train small language models from scratch on each condition's corpus. Introduce the surveyor after training, and ask for distances nobody stated. Use a model trained on scrambled text as a control.
-2. Compare the models against the three methods above.
+1. Get the language model past memorisation. Options: much more text per speaker (the world can generate as much as needed), stronger regularisation, and training long enough to check for delayed generalisation. First check that it predicts what a speaker would say about pairs they never mentioned, before testing the surveyor.
+2. Compare the models against the three methods above, across seeds and all three conditions.
 3. Build the hidden-laws world and repeat.
 4. Scale up model size, and compare from-scratch training with fine-tuning pretrained open models.
 
