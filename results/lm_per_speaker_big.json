@@ -6,29 +6,39 @@
       "stated pairs": {
         "n": 2000,
         "methods": {
-          "LM": {
-            "median_rel_err": 0.26653472562770686,
-            "within_15pct": 0.256,
+          "LM (final)": {
+            "median_rel_err": 0.3817741513563643,
+            "within_15pct": 0.2055,
             "invalid": 0.0
           },
-          "LM, scrambled control": {
-            "median_rel_err": 0.6725886480230545,
-            "within_15pct": 0.104,
+          "LM (best)": {
+            "median_rel_err": 0.3636849478902384,
+            "within_15pct": 0.1915,
+            "invalid": 0.0
+          },
+          "LM, scrambled control (final)": {
+            "median_rel_err": 0.4765528055858234,
+            "within_15pct": 0.174,
+            "invalid": 0.0
+          },
+          "LM, scrambled control (best)": {
+            "median_rel_err": 0.6599547896860966,
+            "within_15pct": 0.0805,
             "invalid": 0.0
           },
           "majority claim": {
-            "median_rel_err": 0.3339812838108752,
-            "within_15pct": 0.0555,
+            "median_rel_err": 0.3420262305265991,
+            "within_15pct": 0.049,
             "invalid": 0.0
           },
           "corrected map": {
-            "median_rel_err": 0.03676414812955464,
+            "median_rel_err": 0.03128569692615346,
             "within_15pct": 0.993,
             "invalid": 0.0
           },
           "joint solver": {
-            "median_rel_err": 0.019753656021078925,
-            "within_15pct": 0.9995,
+            "median_rel_err": 0.01882580355972019,
+            "within_15pct": 1.0,
             "invalid": 0.0
           }
         }
@@ -36,62 +46,88 @@
       "majority traps": {
         "n": 2000,
         "methods": {
-          "LM": {
-            "median_rel_err": 0.277563983857403,
-            "within_15pct": 0.248,
+          "LM (final)": {
+            "median_rel_err": 0.38095521247684694,
+            "within_15pct": 0.2085,
             "invalid": 0.0
           },
-          "LM, scrambled control": {
-            "median_rel_err": 0.6962750771359163,
-            "within_15pct": 0.1035,
+          "LM (best)": {
+            "median_rel_err": 0.37239821107218324,
+            "within_15pct": 0.1815,
+            "invalid": 0.0
+          },
+          "LM, scrambled control (final)": {
+            "median_rel_err": 0.4959327953515836,
+            "within_15pct": 0.167,
+            "invalid": 0.0
+          },
+          "LM, scrambled control (best)": {
+            "median_rel_err": 0.715277723829614,
+            "within_15pct": 0.066,
             "invalid": 0.0
           },
           "majority claim": {
-            "median_rel_err": 0.34047865251716647,
+            "median_rel_err": 0.3491876751920445,
             "within_15pct": 0.0,
             "invalid": 0.0
           },
           "corrected map": {
-            "median_rel_err": 0.03648006494159073,
+            "median_rel_err": 0.0326966188046236,
             "within_15pct": 0.993,
             "invalid": 0.0
           },
           "joint solver": {
-            "median_rel_err": 0.019644400717397592,
-            "within_15pct": 0.9995,
+            "median_rel_err": 0.018816349480555994,
+            "within_15pct": 1.0,
             "invalid": 0.0
           }
         }
       },
       "unstated pairs (<=100 km)": {
-        "n": 750,
+        "n": 717,
         "methods": {
-          "LM": {
-            "median_rel_err": 0.15440629355408686,
-            "within_15pct": 0.49333333333333335,
+          "LM (final)": {
+            "median_rel_err": 0.18624750874768803,
+            "within_15pct": 0.41143654114365413,
             "invalid": 0.0
           },
-          "LM, scrambled control": {
-            "median_rel_err": 0.25295766471758474,
-            "within_15pct": 0.2906666666666667,
+          "LM (best)": {
+            "median_rel_err": 0.19537454345373972,
+            "within_15pct": 0.41422594142259417,
+            "invalid": 0.0
+          },
+          "LM, scrambled control (final)": {
+            "median_rel_err": 0.25046177632747746,
+            "within_15pct": 0.2803347280334728,
+            "invalid": 0.0
+          },
+          "LM, scrambled control (best)": {
+            "median_rel_err": 0.09714503428995314,
+            "within_15pct": 0.7559274755927475,
             "invalid": 0.0
           },
           "corrected map": {
-            "median_rel_err": 0.027786821071388634,
+            "median_rel_err": 0.028701613961873207,
             "within_15pct": 1.0,
             "invalid": 0.0
           },
           "joint solver": {
-            "median_rel_err": 0.01929002824499415,
+            "median_rel_err": 0.019191185372249953,
             "within_15pct": 1.0,
             "invalid": 0.0
           }
         }
       }
     },
+    "best_step": {
+      "LM": 7000,
+      "LM, scrambled control": 4000
+    },
     "speaker_voice_heldout_rel_err": {
-      "LM": 0.07211111111111107,
-      "LM, scrambled control": 0.5055562415112977
+      "LM (final)": 0.05405405405405406,
+      "LM (best)": 0.06568162208800687,
+      "LM, scrambled control (final)": 0.46164215686274507,
+      "LM, scrambled control (best)": 0.6851285189718482
     }
   }
 ]

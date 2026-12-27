@@ -81,6 +81,7 @@ def pretrain(tok, seqs, val_seqs, steps, seed, log):
     vt = vx[:, 1:].clone(); vt[vt == 0] = -100
     vx, vt = vx[:, :-1].to(DEVICE), vt.to(DEVICE)
     t0 = time.time()
+    best = (float("inf"), 0, None)
     for step in range(1, steps + 1):
         model.train()
         x, y = next(gen)
@@ -89,14 +90,19 @@ def pretrain(tok, seqs, val_seqs, steps, seed, log):
         loss.backward()
         torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
         opt.step(); sched.step()
-        if step % (steps // 10) == 0:
+        if step % (steps // 20) == 0:
             model.eval()
             with torch.no_grad():
                 _, vl = model(vx, vt)
+            if vl.item() < best[0]:
+                best = (vl.item(), step, {k: v.detach().cpu().clone()
+                                          for k, v in model.state_dict().items()})
             log(f"  step {step:6d}  train {loss.item():.3f}  heldout {vl.item():.3f}  "
                 f"({time.time() - t0:.0f}s)")
     model.eval()
-    return model
+    final = {k: v.detach().cpu().clone() for k, v in model.state_dict().items()}
+    log(f"  best held-out loss {best[0]:.3f} at step {best[1]}")
+    return model, final, best
 
 
 def fit_surveyor(model, tok, surveyor_seqs, spk_id, steps=600):
@@ -144,7 +150,7 @@ def subset(p: solvers.Parsed, keep: np.ndarray) -> solvers.Parsed:
     return solvers.Parsed(p.towns, p.speakers, p.spk[keep], p.j[keep], p.k[keep], p.d[keep])
 
 
-def run_seed(condition, seed, steps, log, cfg=Config()):
+def run_seed(condition, seed, steps, log, cfg=Config(), ckpt_dir=None):
     world = make_world(np.random.default_rng(seed))
     rng = np.random.default_rng([seed, CONDITIONS.index(condition)])
     corpus, survey = write_corpus(world, condition, rng, cfg)
@@ -195,18 +201,25 @@ def run_seed(condition, seed, steps, log, cfg=Config()):
 
     results = {"seed": seed, "trap_fraction": float(trap.mean()), "sets": {}}
     lm_preds = {}
-    for label, dists in (("LM", None), ("LM, scrambled control", shuffled)):
-        log(f"seed {seed}: pretraining {label}")
-        model = pretrain(tok, seqs(train, dists), seqs(held), steps, seed, log)
-        fit_loss = fit_surveyor(model, tok, sv_seqs, sv)
-        log(f"  surveyor embedding fitted (loss {fit_loss:.3f})")
-        lm_preds[label] = {name: predict(model, tok, sv, list(zip(j.tolist(), k.tolist())))
-                           for name, (j, k, _) in sets.items()}
-        hj, hk, hs, hd = p.j[held], p.k[held], p.spk[held], p.d[held]
-        voice = np.concatenate([predict(model, tok, s, [(j, k)]) for s, j, k in
-                                zip(hs[:500], hj[:500], hk[:500])])
-        results.setdefault("speaker_voice_heldout_rel_err", {})[label] = \
-            float(np.nanmedian(np.abs(voice / hd[:500] - 1)))
+    for base, slug, dists in (("LM", "lm", None), ("LM, scrambled control", "control", shuffled)):
+        log(f"seed {seed}: pretraining {base}")
+        model, final, best = pretrain(tok, seqs(train, dists), seqs(held), steps, seed, log)
+        results.setdefault("best_step", {})[base] = best[1]
+        for which, state in (("final", final), ("best", best[2])):
+            if ckpt_dir is not None:
+                torch.save(state, ckpt_dir / f"seed{seed}_{slug}_{which}.pt")
+            label = f"{base} ({which})"
+            model.load_state_dict(state)
+            model.eval()
+            fit_loss = fit_surveyor(model, tok, sv_seqs, sv)
+            log(f"  {which}: surveyor embedding fitted (loss {fit_loss:.3f})")
+            lm_preds[label] = {name: predict(model, tok, sv, list(zip(j.tolist(), k.tolist())))
+                               for name, (j, k, _) in sets.items()}
+            hj, hk, hs, hd = p.j[held], p.k[held], p.spk[held], p.d[held]
+            voice = np.concatenate([predict(model, tok, s, [(j, k)]) for s, j, k in
+                                    zip(hs[:500], hj[:500], hk[:500])])
+            results.setdefault("speaker_voice_heldout_rel_err", {})[label] = \
+                float(np.nanmedian(np.abs(voice / hd[:500] - 1)))
 
     for name, (j, k, claims) in sets.items():
         tru = td(true, j, k)
@@ -231,7 +244,7 @@ def lm_preds_for(lm_preds, name):
 
 
 def summarise(condition, all_results, steps):
-    methods = ["LM", "LM, scrambled control", "majority claim", "corrected map", "joint solver"]
+    methods = list(all_results[0]["sets"][next(iter(all_results[0]["sets"]))]["methods"])
     lines = [f"Condition: `{condition}`, {len(all_results)} seed(s), {steps} pretraining steps. "
              "Cells: median error vs true distance / share of answers within 15% of truth.", ""]
     for name in all_results[0]["sets"]:
@@ -268,8 +281,13 @@ def main():
     log = lambda s: (print(s, flush=True), log_lines.append(s))
     log(f"device: {DEVICE}")
     cfg = Config(n_speakers=args.speakers, statements_per_speaker=args.per_speaker)
+    ckpt_dir = ROOT / "checkpoints" / f"{args.condition}{args.tag}"
+    ckpt_dir.mkdir(parents=True, exist_ok=True)
+    (ckpt_dir / "meta.json").write_text(json.dumps({
+        "condition": args.condition, "seeds": args.seeds, "steps": args.steps,
+        "n_speakers": cfg.n_speakers, "statements_per_speaker": cfg.statements_per_speaker}))
     log(f"speakers: {cfg.n_speakers}, sentences per speaker: up to {cfg.statements_per_speaker}")
-    res = [run_seed(args.condition, s, args.steps, log, cfg) for s in range(args.seeds)]
+    res = [run_seed(args.condition, s, args.steps, log, cfg, ckpt_dir) for s in range(args.seeds)]
     summary = f"{cfg.n_speakers} speakers, up to {cfg.statements_per_speaker} sentences each. " + \
         summarise(args.condition, res, args.steps)
     name = f"lm_{args.condition}{args.tag}"

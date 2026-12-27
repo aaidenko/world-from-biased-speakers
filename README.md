@@ -86,27 +86,30 @@ This doesn't answer the research question yet. With about 14,000 training senten
 
 Full output: `results/lm_per_speaker.md` and `results/lm_per_speaker.log`.
 
-## Second run: 7× more text (partial success)
+## Second run: 7× more text, and a probe for the map (negative result)
 
-Same model and method, but with 240 speakers and up to 600 sentences each: about 104,000 sentences instead of 14,000. Trained for 20,000 steps, 1 world:
+Same model and method, but with 240 speakers and up to 600 sentences each: about 104,000 sentences instead of 14,000. Trained for 20,000 steps on 1 world, keeping both the final model and the one with the best held-out loss (step 7,000).
 
-| Method | Stated pairs | Majority traps | Pairs nobody stated (≤100 km) |
-|---|---|---|---|
-| LM, surveyor's voice | **27%** (26% within 15%) | **28%** (25% within 15%) | **15%** (49% within 15%) |
-| LM trained on shuffled text | 67% | 70% | 25% |
-| Majority claim | 33% | 34% (0% within 15%) | n/a |
-| Corrected map | 4% | 4% | 3% |
-| Joint solver | 2% | 2% | 2% |
+**The first version of this run looked like partial success, but it didn't hold up.** That run gave a 27% error in the surveyor's voice on stated pairs, beating the majority's 34%. A retrain with the same settings gave 36–38%, worse than the majority. The two runs differ only through GPU randomness, so the surveyor test is too noisy to support that claim from one run.
 
-- **The model now learns real structure.** On sentences it never saw, it predicts what each speaker would say to within 7% (median). The speakers' own noise alone accounts for about 3–4%, and the shuffled-text control is off by 51%.
-- **In the surveyor's voice, it beats the majority but is far from the truth.** It escapes a quarter of the majority traps, where the majority escapes none, and clearly beats the control. But it's still much worse than even the simple corrected map.
-- **It still overfits:** held-out loss was lowest at about step 8,000, and the model tested is the one from step 20,000.
+The other promising number was explained by repetition. In the speakers' own voices, the model predicts held-out sentences to within 5–7%, against 46–69% for the control. But 99.3% of held-out sentences are about a pair of towns that other speakers had already stated in training, about 12 times each on average. The model can answer by recalling those claims and adjusting for the speaker, with no map at all.
 
-The model is now good at speakers, and the weak part is getting the truth out. Learning a single new speaker embedding from 66 sentences may be too weak to reach a true map, even if the model has one. This run doesn't tell those two cases apart.
+**Probing confirms there's no map inside.** For each town, I took the model's internal state at the town in "<speaker> From <town>", averaged over speakers, at every layer. I then fitted a linear probe to the true coordinates, scoring it only on towns it never saw:
 
-The lower error on unstated pairs is probably because they're longer distances, where rounding and digit errors matter less. Single seed.
+| Model | Probe error, best layer | Predicting the average position |
+|---|---|---|
+| LM (best checkpoint) | 83.8 km | 83.6 km |
+| LM (final) | 83.8 km | 83.6 km |
+| Shuffled-text control | 83.8 km | 83.6 km |
+| Untrained model | 83.8 km | 83.6 km |
 
-Full output: `results/lm_per_speaker_big.md` and `results/lm_per_speaker_big.log`.
+All models are at chance, at every layer. The distances between towns' internal states also have no correlation with their real distances (Spearman ≈ 0). The probe itself works: on synthetic features with a hidden map plus noise, it recovers positions to within about 3 km.
+
+**Conclusion:** the model learned a table of town pairs plus each speaker's bias, not a map. That's an efficient solution here because every nearby pair is stated over and over.
+
+One more problem: the "pairs nobody stated" test is weak. Those pairs all fall in a narrow 70–100 km band, so even the shuffled-text control's best checkpoint scored 10% error there, better than the real model.
+
+Full output: `results/lm_per_speaker_big.md`, `results/lm_per_speaker_big.log` and `results/probe_per_speaker_big.md`.
 
 ## Running it
 
@@ -127,11 +130,12 @@ python3 -m venv .venv && .venv/bin/pip install torch numpy scipy matplotlib
 .venv/bin/python -m lm.run_lm --condition per_speaker --seeds 1 --steps 10000
 # larger run (about 50 minutes):
 .venv/bin/python -m lm.run_lm --condition per_speaker --steps 20000 --speakers 240 --per-speaker 600 --tag _big
+.venv/bin/python -m lm.probe --run per_speaker_big   # map probe, a few minutes
 ```
 
 ## Next steps
 
-1. Check directly whether the model holds a true map. Train a simple probe from the model's internal representation of each town to its true coordinates, holding out some towns, and compare with the shuffled-text control. This tests the model's knowledge without relying on the surveyor. Also keep the checkpoint with the best held-out loss instead of the last one.
+1. Redesign the data so a lookup table can't work. Use many more towns (for example 2,000), so that most pairs are stated once or never. Hold out a set of town pairs from *all* speakers, and test on those across a range of distances. A model can only predict them by building a map. Re-run the probe, and run several seeds before trusting any surveyor-voice result.
 2. Compare the models against the three methods above, across seeds and all three conditions.
 3. Build the hidden-laws world and repeat.
 4. Scale up model size, and compare from-scratch training with fine-tuning pretrained open models.
