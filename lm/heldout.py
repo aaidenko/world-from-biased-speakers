@@ -1,0 +1,268 @@
+"""Third run: a world where a lookup table can't work.
+
+2,000 towns, 240 speakers, ~1M sentences (see `pilot/dense.py`). 5% of all
+town pairs are never stated by anyone. The model is trained on the rest and
+asked about the never-stated pairs:
+
+1. In a speaker's own voice: does it predict what that speaker would say about
+   a pair nobody ever mentioned? Needs a map (plus the speaker's bias).
+2. In the surveyor's voice (embedding fitted after training, as before): is
+   the answer closer to the truth than the majority's map?
+3. A linear probe for town coordinates (2,000 towns now, so the probe is no
+   longer underdetermined).
+
+Checkpoint selection uses the validation half of the never-stated pairs; all
+numbers below use the test half. Control: distances shuffled between sentences.
+
+    .venv/bin/python -m lm.heldout --condition per_speaker --seeds 3
+"""
+
+import argparse
+import json
+import time
+from pathlib import Path
+
+import numpy as np
+import torch
+
+from pilot import solvers
+from pilot.dense import DenseConfig, make_dense, median_claims_fast, say, to_text
+
+from .model import GPT
+from .probe import align, cv_rmse
+from .run_lm import CTX, DEVICE, Tokenizer, batches, fit_surveyor
+
+ROOT = Path(__file__).resolve().parent.parent
+BINS = [(1, 25), (25, 50), (50, 75), (75, 100)]
+
+
+def pretrain(tok, seqs, val_seqs, steps, seed, log, batch=1024, lr=1e-3):
+    torch.manual_seed(seed)
+    model = GPT(len(tok.itos), CTX).to(DEVICE)
+    opt = torch.optim.AdamW(model.parameters(), lr=lr, weight_decay=0.1, betas=(0.9, 0.98))
+    sched = torch.optim.lr_scheduler.OneCycleLR(opt, max_lr=lr, total_steps=steps, pct_start=0.05)
+    gen = batches(seqs, batch, np.random.default_rng(seed))
+    vx = torch.tensor(val_seqs)
+    vt = vx[:, 1:].clone(); vt[vt == 0] = -100
+    vx, vt = vx[:, :-1].to(DEVICE), vt.to(DEVICE)
+    t0, best, curve = time.time(), (float("inf"), 0, None), []
+    for step in range(1, steps + 1):
+        model.train()
+        x, y = next(gen)
+        _, loss = model(x, y)
+        opt.zero_grad(set_to_none=True)
+        loss.backward()
+        torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
+        opt.step(); sched.step()
+        if step % (steps // 20) == 0:
+            model.eval()
+            with torch.no_grad():
+                _, vl = model(vx, vt)
+            curve.append((step, loss.item(), vl.item()))
+            if vl.item() < best[0]:
+                best = (vl.item(), step, {k: v.detach().cpu().clone()
+                                          for k, v in model.state_dict().items()})
+            log(f"  step {step:6d}  train {loss.item():.3f}  never-stated pairs {vl.item():.3f}  "
+                f"({time.time() - t0:.0f}s)")
+    log(f"  best never-stated-pair loss {best[0]:.3f} at step {best[1]}")
+    return model, best, curve
+
+
+@torch.no_grad()
+def predict(model, tok, spk, j, k):
+    """Greedy-decode distances; spk/j/k are arrays. Averaged over both orders."""
+    out = []
+    for a, b in ((j, k), (k, j)):
+        ids = torch.tensor([tok.prompt(s, x, y) for s, x, y in zip(spk, a, b)], device=DEVICE)
+        preds = []
+        for start in range(0, len(ids), 8192):
+            x = ids[start:start + 8192]
+            for _ in range(4):
+                x = torch.cat([x, model(x)[:, -1].argmax(-1, keepdim=True)], 1)
+            preds += [tok.decode_number(r[6:].tolist() + [0]) for r in x.cpu()]
+        out.append(preds)
+    return np.nanmean(np.array(out, dtype=float), axis=0)
+
+
+@torch.no_grad()
+def town_states(model, tok, n_towns, speakers):
+    model.eval()
+    acc = None
+    for s in speakers:
+        ids = torch.tensor([[tok.spk0 + s, tok.stoi["From"], tok.town0 + t] for t in range(n_towns)],
+                           device=DEVICE)
+        x = model.tok(ids) + model.pos(torch.arange(3, device=DEVICE))
+        layers = [x[:, -1]]
+        for blk in model.blocks:
+            x = blk(x, model.mask[:3, :3])
+            layers.append(x[:, -1])
+        st = torch.stack(layers).cpu().numpy()
+        acc = st if acc is None else acc + st
+    return acc / len(speakers)
+
+
+def scores(pred, target):
+    ok = ~np.isnan(pred) & (pred > 0)
+    rel = np.abs(pred / target - 1)
+    r = np.corrcoef(np.log(pred[ok]), np.log(target[ok]))[0, 1] if ok.sum() > 2 else np.nan
+    out = {"median_rel_err": float(np.nanmedian(rel)), "log_corr": float(r),
+           "invalid": float(np.mean(~ok)), "bins": {}}
+    for lo, hi in BINS:
+        m = (target >= lo) & (target < hi)
+        if m.sum():
+            out["bins"][f"{lo}-{hi}"] = float(np.nanmedian(rel[m]))
+    return out
+
+
+def majority_map(p):
+    a, b, med, _ = median_claims_fast(p)
+    x0 = solvers._classical_mds_init(len(p.towns), a, b, med)
+    return solvers._fit_map(len(p.towns), a, b, med, x0)
+
+
+def run_seed(condition, seed, steps, log, cfg, ckpt_dir, controls):
+    d = make_dense(seed, condition, cfg)
+    p, w = d.parsed, d.world
+    data_dir = ROOT / "data" / "heldout" / f"{condition}_seed{seed}"
+    data_dir.mkdir(parents=True, exist_ok=True)
+    (data_dir / "corpus.txt").write_text(to_text(p))
+    sv = p.surveyor
+    tok = Tokenizer(p.towns, len(p.speakers))
+    is_sv = p.spk == sv
+    train = ~is_sv
+    _, _, _, count = median_claims_fast(solvers.Parsed(p.towns, p.speakers, p.spk[train],
+                                                       p.j[train], p.k[train], p.d[train]))
+    log(f"seed {seed}: {train.sum()} sentences, {len(count)} distinct pairs, "
+        f"mentioned {count.mean():.2f} times on average ({(count == 1).mean():.0%} only once)")
+
+    seqs = lambda s, j, k, x: [tok.sentence(*r) for r in zip(s, j, k, x)]
+    shuffled = np.random.default_rng(seed + 100).permutation(p.d[train])
+    sv_pairs = {(min(a, b), max(a, b)) for a, b in zip(p.j[is_sv], p.k[is_sv])}
+    sv_seqs = seqs(p.spk[is_sv], p.j[is_sv], p.k[is_sv], p.d[is_sv]) + \
+        seqs(p.spk[is_sv], p.k[is_sv], p.j[is_sv], p.d[is_sv])
+    val_seqs = seqs(d.val.spk, d.val.j, d.val.k, d.val.d)
+
+    # Test pairs: never stated, within 100 km.
+    n = len(p.towns)
+    ti, tk = np.nonzero(np.triu(d.split == 2, 1))
+    true_d = np.linalg.norm(w.xy[ti] - w.xy[tk], axis=1)
+    near = (true_d <= 100) & np.array([(a, b) not in sv_pairs for a, b in zip(ti, tk)])
+    ti, tk, true_d = ti[near], tk[near], true_d[near]
+    # A speaker who knows both towns, for the speaker-voice test.
+    rng = np.random.default_rng(seed + 200)
+    home_d = np.linalg.norm(w.xy[None] - d.homes[:, None], axis=2) <= cfg.radius  # (spk, towns)
+    knows = home_d[:, ti] & home_d[:, tk]
+    has = knows.any(0)
+    vs_i, vs_k = ti[has], tk[has]
+    vs_spk = np.array([rng.choice(np.flatnonzero(c)) for c in knows[:, has].T])
+    pick = rng.permutation(len(vs_i))[:20000]
+    vs_i, vs_k, vs_spk = vs_i[pick], vs_k[pick], vs_spk[pick]
+    vs_target = say(d, vs_spk, vs_i, vs_k)
+    pick = rng.permutation(len(ti))[:20000]
+    ti, tk, true_d = ti[pick], tk[pick], true_d[pick]
+    log(f"  test: {len(vs_i)} never-stated pairs in a speaker's voice, {len(ti)} for the surveyor")
+
+    t0 = time.time()
+    x_major = majority_map(p)
+    x_corr = solvers.corrected(p, x_major)
+    x_joint = solvers.joint(p, x_corr)
+    log(f"  text-only solvers done ({time.time() - t0:.0f}s)")
+    dist = lambda x: np.linalg.norm(x[ti] - x[tk], axis=1)
+    res = {"seed": seed, "n_train": int(train.sum()), "mean_mentions": float(count.mean()),
+           "speaker_voice": {}, "surveyor_voice": {}, "probe": {}, "curves": {},
+           "best_step": {}}
+    res["surveyor_voice"]["majority map"] = scores(dist(align(x_major, w.xy)), true_d)
+    res["surveyor_voice"]["corrected map"] = scores(dist(x_corr), true_d)
+    res["surveyor_voice"]["joint solver"] = scores(dist(x_joint), true_d)
+    med_claim = np.median(p.d[train])
+    res["speaker_voice"]["constant (median claim)"] = scores(np.full(len(vs_i), med_claim), vs_target)
+    res["surveyor_voice"]["constant (median claim)"] = scores(np.full(len(ti), med_claim), true_d)
+
+    chance = cv_rmse(np.zeros((n, 1)), w.xy, np.random.default_rng(0))
+    res["probe"]["chance_km"] = chance
+    probe_spk = np.random.default_rng(seed).choice(len(p.speakers) - 1, 24, replace=False)
+
+    runs = [("LM", "lm", p.d[train])] + ([("LM, scrambled control", "control", shuffled)]
+                                         if controls else [])
+    for base, slug, dists in runs:
+        log(f"seed {seed}: pretraining {base}")
+        model, best, curve = pretrain(tok, seqs(p.spk[train], p.j[train], p.k[train], dists),
+                                      val_seqs, steps, seed, log)
+        res["curves"][base], res["best_step"][base] = curve, best[1]
+        torch.save(best[2], ckpt_dir / f"seed{seed}_{slug}_best.pt")
+        model.load_state_dict(best[2]); model.eval()
+        res["speaker_voice"][base] = scores(predict(model, tok, vs_spk, vs_i, vs_k), vs_target)
+        st = town_states(model, tok, n, probe_spk)
+        res["probe"][base] = [cv_rmse(st[l], w.xy, np.random.default_rng(1)) for l in range(len(st))]
+        log(f"  probe (km by layer): {[round(v, 1) for v in res['probe'][base]]}")
+        fit_surveyor(model, tok, sv_seqs, sv)
+        res["surveyor_voice"][base] = scores(predict(model, tok, np.full(len(ti), sv), ti, tk), true_d)
+        log(f"  speaker voice {res['speaker_voice'][base]['median_rel_err']:.1%}, "
+            f"surveyor voice {res['surveyor_voice'][base]['median_rel_err']:.1%}")
+    torch.manual_seed(seed)
+    st = town_states(GPT(len(tok.itos), CTX).to(DEVICE), tok, n, probe_spk)
+    res["probe"]["untrained"] = [cv_rmse(st[l], w.xy, np.random.default_rng(1)) for l in range(len(st))]
+    return res
+
+
+def summarise(condition, rs, steps):
+    m = lambda xs: np.nanmean(xs)
+    lines = [f"Condition `{condition}`, {len(rs)} seed(s), {steps} steps. Every test pair was "
+             f"never stated by anyone (training pairs were mentioned {m([r['mean_mentions'] for r in rs]):.1f} "
+             "times on average). Median error, correlation of log distances, and median error by "
+             "true distance (km).", ""]
+    for key, title in (("speaker_voice", "In a speaker's own voice, vs what that speaker would say"),
+                       ("surveyor_voice", "In the surveyor's voice, vs the true distance")):
+        hdr = " | ".join(f"{lo}-{hi}" for lo, hi in BINS)
+        lines += [f"**{title}**", "", f"| Method | Median error | Log corr. | {hdr} |",
+                  "|---|---|---|" + "---|" * len(BINS)]
+        for meth in rs[0][key]:
+            vals = [r[key][meth] for r in rs if meth in r[key]]
+            bins = " | ".join(f"{m([v['bins'].get(f'{lo}-{hi}', np.nan) for v in vals]) * 100:.0f}%"
+                              for lo, hi in BINS)
+            lines.append(f"| {meth} | {m([v['median_rel_err'] for v in vals]) * 100:.1f}% | "
+                         f"{m([v['log_corr'] for v in vals]):.2f} | {bins} |")
+        lines.append("")
+    nl = len(rs[0]["probe"]["untrained"])
+    lines += [f"**Probe for town coordinates** (held-out towns, km; predicting the average "
+              f"position gives {m([r['probe']['chance_km'] for r in rs]):.1f} km)", "",
+              "| Model | " + " | ".join(f"L{i}" for i in range(nl)) + " |", "|---|" + "---|" * nl]
+    for meth in rs[0]["probe"]:
+        if meth == "chance_km":
+            continue
+        vals = np.array([r["probe"][meth] for r in rs if meth in r["probe"]])
+        lines.append(f"| {meth} | " + " | ".join(f"{v:.1f}" for v in vals.mean(0)) + " |")
+    lines += ["", "Best step (by never-stated-pair loss): " +
+              "; ".join(f"seed {r['seed']}: " + ", ".join(f"{k} {v}" for k, v in r["best_step"].items())
+                        for r in rs)]
+    return "\n".join(lines)
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--condition", default="per_speaker")
+    ap.add_argument("--seeds", type=int, default=3)
+    ap.add_argument("--steps", type=int, default=20000)
+    ap.add_argument("--per-speaker", type=int, default=4000)
+    ap.add_argument("--controls", type=int, default=1, help="seeds that also train the control")
+    ap.add_argument("--tag", default="")
+    args = ap.parse_args()
+    cfg = DenseConfig(statements_per_speaker=args.per_speaker)
+    name = f"heldout_{args.condition}{args.tag}"
+    ckpt = ROOT / "checkpoints" / name
+    ckpt.mkdir(parents=True, exist_ok=True)
+    out = ROOT / "results"
+    lines = []
+    log = lambda s: (print(s, flush=True), lines.append(s))
+    log(f"device {DEVICE}; {cfg}")
+    rs = []
+    for s in range(args.seeds):
+        rs.append(run_seed(args.condition, s, args.steps, log, cfg, ckpt, s < args.controls))
+        (out / f"{name}.json").write_text(json.dumps(rs, indent=2))
+        (out / f"{name}.md").write_text(summarise(args.condition, rs, args.steps) + "\n")
+        (out / f"{name}.log").write_text("\n".join(lines) + "\n")
+    print("\n" + summarise(args.condition, rs, args.steps))
+
+
+if __name__ == "__main__":
+    main()

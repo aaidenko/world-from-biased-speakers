@@ -111,6 +111,32 @@ One more problem: the "pairs nobody stated" test is weak. Those pairs all fall i
 
 Full output: `results/lm_per_speaker_big.md`, `results/lm_per_speaker_big.log` and `results/probe_per_speaker_big.md`.
 
+## Third run: pairs nobody ever stated (a weak map appears)
+
+The second run showed that the model could answer from memory, because nearly every test pair had already been stated about 12 times. This run removes that option ([pilot/dense.py](pilot/dense.py), [lm/heldout.py](lm/heldout.py)):
+
+- **2,000 towns** on the same 200 km map, **240 speakers**, about **960,000 sentences**. A pair that gets stated at all is stated about 2 times on average, and 47% only once.
+- **5% of all town pairs are never stated by anyone.** Half of them pick the checkpoint and half are the test. To answer a test pair, the model has to know where the towns are.
+- Same 3.2M-parameter model, trained for 12,000 steps. Three seeds; the shuffled-distance control was trained on seed 0 only.
+
+Full tables are in [results/heldout_per_speaker.md](results/heldout_per_speaker.md).
+
+**In a speaker's own voice.** The test asks what a speaker would say about a never-stated pair of towns they know, compared with the speaker's own biased distance:
+
+| Method | Median error | Correlation (log distances) |
+|---|---|---|
+| Always answer the median claim | 43% | 0 |
+| Model, shuffled-distance control | 76% | 0.02 |
+| **Model** | **35%** (27%, 40%, 39% by seed) | **0.51** |
+
+The model has learned real geometry: its answers on pairs it never saw track the true distances (r ≈ 0.5), and the control's don't. But the map is weak. The model beats always answering the median claim only modestly, and it is still worse than that guess for pairs 50–75 km apart. Training and held-out loss are equal, so the model isn't memorising, and loss was still falling at the end. It is underfitting, so a longer run or a bigger model should help.
+
+**In the surveyor's voice (truth).** This still fails: 53% error, worse than always answering the median claim (33%). The surveyor's 66 example sentences are mostly 100–280 km long, which is beyond any distance the model was trained on. Tuning one embedding on out-of-range examples is a poor way to elicit an answer, and that needs fixing next.
+
+**The probe is confounded.** Town positions can be read from the model's token embeddings to about 24 km, against 82 km for chance and for an untrained model. **However, the shuffled-distance control reads just as well (25 km).** The reason is that each speaker only mentions towns near home, so *which towns get mentioned together* already reveals where they are, even with the distances scrambled. A probe can't tell this co-occurrence map apart from a map learned from distances. The behavioural test above is the one that counts.
+
+**What this shows.** Once memorisation is impossible, a small model trained only on distance sentences does build a partial map, enough to make better-than-chance guesses about distances nobody ever stated. Whether it can recover the *truth* from biased sources is still untested. One reason is that the surveyor elicitation is broken. The other is that in this dense world the biases mostly cancel: simply fitting a map to the median claims recovers true distances to about 2%. So the next version needs a stronger model of the world *and* biases that don't average out.
+
 ## Running it
 
 Requires Python 3.10+.
@@ -131,14 +157,18 @@ python3 -m venv .venv && .venv/bin/pip install torch numpy scipy matplotlib
 # larger run (about 50 minutes):
 .venv/bin/python -m lm.run_lm --condition per_speaker --steps 20000 --speakers 240 --per-speaker 600 --tag _big
 .venv/bin/python -m lm.probe --run per_speaker_big   # map probe, a few minutes
+# third run: never-stated pairs, 3 seeds (about 2.5 hours)
+.venv/bin/python -m lm.heldout --condition per_speaker --seeds 3 --steps 12000
 ```
 
 ## Next steps
 
-1. Redesign the data so a lookup table can't work. Use many more towns (for example 2,000), so that most pairs are stated once or never. Hold out a set of town pairs from *all* speakers, and test on those across a range of distances. A model can only predict them by building a map. Re-run the probe, and run several seeds before trusting any surveyor-voice result.
-2. Compare the models against the three methods above, across seeds and all three conditions.
-3. Build the hidden-laws world and repeat.
-4. Scale up model size, and compare from-scratch training with fine-tuning pretrained open models.
+1. Strengthen the map: train longer and try larger models (FarmShare), keeping the never-stated test pairs.
+2. Fix the elicitation: give the surveyor examples in the same distance range as the training text, and compare against asking in the speakers' voices and averaging.
+3. Use biases that don't average out (a shared bias for most speakers, or regional groups with the same distortion), so that the median claims are wrong and recovering the truth is a real test.
+4. Compare the models against the three methods above, across seeds and all three conditions.
+5. Build the hidden-laws world and repeat.
+6. Scale up model size, and compare from-scratch training with fine-tuning pretrained open models.
 
 ## Related work
 
