@@ -16,6 +16,9 @@
 
 set -euo pipefail
 cd "$SLURM_SUBMIT_DIR"
+nvidia-smi --query-gpu=name,driver_version --format=csv,noheader
+# Stop at once rather than silently training on the CPU.
+.venv/bin/python -c "import torch, sys; ok = torch.cuda.is_available(); print('cuda', ok, torch.cuda.get_device_name(0) if ok else ''); sys.exit(0 if ok else 1)"
 # setting: weight decay, dropout
 SETTINGS=("0.1 0.1" "0.3 0.1" "1.0 0.1" "0.1 0.3")
 i=$SLURM_ARRAY_TASK_ID
