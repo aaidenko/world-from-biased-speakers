@@ -30,7 +30,8 @@ from .model import GPT
 
 ROOT = Path(__file__).resolve().parent.parent
 CTX = 10
-DEVICE = "mps" if torch.backends.mps.is_available() else "cpu"
+DEVICE = ("cuda" if torch.cuda.is_available() else
+          "mps" if torch.backends.mps.is_available() else "cpu")
 
 
 class Tokenizer:

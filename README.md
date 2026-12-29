@@ -203,6 +203,19 @@ python3 -m venv .venv && .venv/bin/pip install torch numpy scipy matplotlib
 .venv/bin/python -m lm.heldout --condition per_speaker --seeds 3 --steps 30000 --tag _30k
 ```
 
+### On a GPU cluster (Stanford FarmShare)
+
+In the runs above, one "seed" set both the world (town positions, speakers, their biases, which pairs are held out) and the model's random starting weights and batch order. `lm.heldout` now takes these separately (`--world-seeds`, `--train-seeds`). That way, a model that memorises can be traced to training luck, to a harder world, or to the settings.
+
+```bash
+git clone https://github.com/aaidenko/world-from-biased-speakers.git
+cd world-from-biased-speakers
+bash farmshare/setup.sh        # virtual environment + PyTorch
+bash farmshare/check_gpu.sh    # confirms PyTorch can use the GPU
+sbatch farmshare/sweep.sbatch  # 24 runs: 4 settings x 2 worlds x 3 training seeds
+.venv/bin/python -m lm.sweep_summary   # once the jobs finish
+```
+
 ## Next steps
 
 1. Make map-learning reliable rather than seed-dependent: try stronger weight decay or dropout, more sentences per pair, and more seeds (FarmShare would make this much faster). Seed 0 shows the map can be learned; seeds 1 and 2 show memorisation still wins sometimes.

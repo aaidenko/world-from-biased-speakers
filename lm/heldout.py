@@ -36,10 +36,11 @@ ROOT = Path(__file__).resolve().parent.parent
 BINS = [(1, 25), (25, 50), (50, 75), (75, 100)]
 
 
-def pretrain(tok, seqs, val_seqs, steps, seed, log, batch=1024, lr=1e-3):
+def pretrain(tok, seqs, val_seqs, steps, seed, log, batch=1024, lr=1e-3, weight_decay=0.1,
+             dropout=0.1):
     torch.manual_seed(seed)
-    model = GPT(len(tok.itos), CTX).to(DEVICE)
-    opt = torch.optim.AdamW(model.parameters(), lr=lr, weight_decay=0.1, betas=(0.9, 0.98))
+    model = GPT(len(tok.itos), CTX, dropout=dropout).to(DEVICE)
+    opt = torch.optim.AdamW(model.parameters(), lr=lr, weight_decay=weight_decay, betas=(0.9, 0.98))
     sched = torch.optim.lr_scheduler.OneCycleLR(opt, max_lr=lr, total_steps=steps, pct_start=0.05)
     gen = batches(seqs, batch, np.random.default_rng(seed))
     vx = torch.tensor(val_seqs)
@@ -120,7 +121,11 @@ def majority_map(p):
     return solvers._fit_map(len(p.towns), a, b, med, x0)
 
 
-def run_seed(condition, seed, steps, log, cfg, ckpt_dir, controls):
+def run_seed(condition, seed, steps, log, cfg, ckpt_dir, controls, train_seed=None, hp=None):
+    """`seed` picks the world (towns, speakers, biases, held-out pairs, noise);
+    `train_seed` picks the model's starting weights and batch order."""
+    train_seed = seed if train_seed is None else train_seed
+    hp = hp or {}
     d = make_dense(seed, condition, cfg)
     p, w = d.parsed, d.world
     data_dir = ROOT / "data" / "heldout" / f"{condition}_seed{seed}"
@@ -187,7 +192,7 @@ def run_seed(condition, seed, steps, log, cfg, ckpt_dir, controls):
     x_joint = solvers.joint(p, x_corr)
     log(f"  text-only solvers done ({time.time() - t0:.0f}s)")
     dist = lambda x: np.linalg.norm(x[ti] - x[tk], axis=1)
-    res = {"seed": seed, "n_train": int(train.sum()), "mean_mentions": float(count.mean()),
+    res = {"seed": seed, "train_seed": train_seed, "hp": hp, "n_train": int(train.sum()), "mean_mentions": float(count.mean()),
            "speaker_voice": {}, "surveyor_voice": {}, "probe": {}, "curves": {},
            "best_step": {}}
     res["surveyor_voice"]["majority map"] = scores(dist(align(x_major, w.xy)), true_d)
@@ -206,11 +211,11 @@ def run_seed(condition, seed, steps, log, cfg, ckpt_dir, controls):
     runs = [("LM", "lm", p.d[train])] + ([("LM, scrambled control", "control", shuffled)]
                                          if controls else [])
     for base, slug, dists in runs:
-        log(f"seed {seed}: pretraining {base}")
+        log(f"world {seed}, training seed {train_seed}: pretraining {base} {hp}")
         model, best, curve = pretrain(tok, seqs(p.spk[train], p.j[train], p.k[train], dists),
-                                      val_seqs, steps, seed, log)
+                                      val_seqs, steps, train_seed, log, **hp)
         res["curves"][base], res["best_step"][base] = curve, best[1]
-        torch.save(best[2], ckpt_dir / f"seed{seed}_{slug}_best.pt")
+        torch.save(best[2], ckpt_dir / f"world{seed}_train{train_seed}_{slug}_best.pt")
         model.load_state_dict(best[2]); model.eval()
         res["speaker_voice"][base] = scores(predict(model, tok, vs_spk, vs_i, vs_k), vs_target)
         st = town_states(model, tok, n, probe_spk)
@@ -222,7 +227,7 @@ def run_seed(condition, seed, steps, log, cfg, ckpt_dir, controls):
         res["surveyor_voice"][base] = scores(predict(model, tok, np.full(len(ti), sv), ti, tk), true_d)
         log(f"  speaker voice {res['speaker_voice'][base]['median_rel_err']:.1%}, "
             f"surveyor voice {res['surveyor_voice'][base]['median_rel_err']:.1%}")
-    torch.manual_seed(seed)
+    torch.manual_seed(train_seed)
     st = town_states(GPT(len(tok.itos), CTX).to(DEVICE), tok, n, probe_spk)
     res["probe"]["untrained"] = [cv_rmse(st[l], w.xy, np.random.default_rng(1)) for l in range(len(st))]
     return res
@@ -256,7 +261,7 @@ def summarise(condition, rs, steps):
         vals = np.array([r["probe"][meth] for r in rs if meth in r["probe"]])
         lines.append(f"| {meth} | " + " | ".join(f"{v:.1f}" for v in vals.mean(0)) + " |")
     lines += ["", "Best step (by never-stated-pair loss): " +
-              "; ".join(f"seed {r['seed']}: " + ", ".join(f"{k} {v}" for k, v in r["best_step"].items())
+              "; ".join(f"world {r['seed']}/train {r.get('train_seed', r['seed'])}: " + ", ".join(f"{k} {v}" for k, v in r["best_step"].items())
                         for r in rs)]
     return "\n".join(lines)
 
@@ -264,23 +269,36 @@ def summarise(condition, rs, steps):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--condition", default="per_speaker")
-    ap.add_argument("--seeds", type=int, default=3)
+    ap.add_argument("--seeds", type=int, default=3, help="worlds 0..N-1, each trained with the same seed")
+    ap.add_argument("--world-seeds", help="comma list; with --train-seeds, runs every combination")
+    ap.add_argument("--train-seeds", help="comma list of model-initialisation seeds")
     ap.add_argument("--steps", type=int, default=20000)
     ap.add_argument("--per-speaker", type=int, default=4000)
-    ap.add_argument("--controls", type=int, default=1, help="seeds that also train the control")
+    ap.add_argument("--controls", type=int, default=1, help="how many runs also train the control")
+    ap.add_argument("--weight-decay", type=float, default=0.1)
+    ap.add_argument("--dropout", type=float, default=0.1)
+    ap.add_argument("--batch", type=int, default=1024)
+    ap.add_argument("--lr", type=float, default=1e-3)
     ap.add_argument("--tag", default="")
     args = ap.parse_args()
     cfg = DenseConfig(statements_per_speaker=args.per_speaker)
+    hp = {"weight_decay": args.weight_decay, "dropout": args.dropout, "batch": args.batch, "lr": args.lr}
+    if args.world_seeds:
+        tseeds = [int(x) for x in (args.train_seeds or args.world_seeds).split(",")]
+        jobs = [(int(w), t) for w in args.world_seeds.split(",") for t in tseeds]
+    else:
+        jobs = [(s, s) for s in range(args.seeds)]
     name = f"heldout_{args.condition}{args.tag}"
     ckpt = ROOT / "checkpoints" / name
     ckpt.mkdir(parents=True, exist_ok=True)
     out = ROOT / "results"
+    out.mkdir(exist_ok=True)
     lines = []
     log = lambda s: (print(s, flush=True), lines.append(s))
-    log(f"device {DEVICE}; {cfg}")
+    log(f"device {DEVICE}; {cfg}; {hp}")
     rs = []
-    for s in range(args.seeds):
-        rs.append(run_seed(args.condition, s, args.steps, log, cfg, ckpt, s < args.controls))
+    for i, (w, t) in enumerate(jobs):
+        rs.append(run_seed(args.condition, w, args.steps, log, cfg, ckpt, i < args.controls, t, hp))
         (out / f"{name}.json").write_text(json.dumps(rs, indent=2))
         (out / f"{name}.md").write_text(summarise(args.condition, rs, args.steps) + "\n")
         (out / f"{name}.log").write_text("\n".join(lines) + "\n")
