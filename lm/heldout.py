@@ -160,7 +160,26 @@ def run_seed(condition, seed, steps, log, cfg, ckpt_dir, controls):
     vs_target = say(d, vs_spk, vs_i, vs_k)
     pick = rng.permutation(len(ti))[:20000]
     ti, tk, true_d = ti[pick], tk[pick], true_d[pick]
-    log(f"  test: {len(vs_i)} never-stated pairs in a speaker's voice, {len(ti)} for the surveyor")
+    # Up to 5 speakers who know both towns of each surveyor test pair, for the
+    # "ask the locals and average" elicitation.
+    kn = home_d[:, ti] & home_d[:, tk]
+    loc_pair, loc_spk = [], []
+    for c in range(len(ti)):
+        who = np.flatnonzero(kn[:, c])
+        who = rng.permutation(who)[:5]
+        loc_pair += [c] * len(who); loc_spk += who.tolist()
+    loc_pair, loc_spk = np.array(loc_pair, dtype=int), np.array(loc_spk, dtype=int)
+    log(f"  test: {len(vs_i)} never-stated pairs in a speaker's voice, {len(ti)} for the surveyor "
+        f"({np.mean(kn.any(0)):.0%} known to at least one speaker)")
+
+    def locals_average(pred_fn):
+        out = np.full(len(ti), np.nan)
+        if len(loc_pair):
+            pr = pred_fn(loc_spk, ti[loc_pair], tk[loc_pair])
+            s = np.bincount(loc_pair, np.nan_to_num(pr), len(ti))
+            c = np.bincount(loc_pair, ~np.isnan(pr), len(ti))
+            out = np.where(c > 0, s / np.maximum(c, 1), np.nan)
+        return out
 
     t0 = time.time()
     x_major = majority_map(p)
@@ -174,6 +193,8 @@ def run_seed(condition, seed, steps, log, cfg, ckpt_dir, controls):
     res["surveyor_voice"]["majority map"] = scores(dist(align(x_major, w.xy)), true_d)
     res["surveyor_voice"]["corrected map"] = scores(dist(x_corr), true_d)
     res["surveyor_voice"]["joint solver"] = scores(dist(x_joint), true_d)
+    res["surveyor_voice"]["locals' own (biased) distances averaged, no noise"] = scores(
+        locals_average(lambda s, j, k: say(d, s, j, k)), true_d)
     med_claim = np.median(p.d[train])
     res["speaker_voice"]["constant (median claim)"] = scores(np.full(len(vs_i), med_claim), vs_target)
     res["surveyor_voice"]["constant (median claim)"] = scores(np.full(len(ti), med_claim), true_d)
@@ -195,6 +216,8 @@ def run_seed(condition, seed, steps, log, cfg, ckpt_dir, controls):
         st = town_states(model, tok, n, probe_spk)
         res["probe"][base] = [cv_rmse(st[l], w.xy, np.random.default_rng(1)) for l in range(len(st))]
         log(f"  probe (km by layer): {[round(v, 1) for v in res['probe'][base]]}")
+        res["surveyor_voice"][f"{base}, locals' voices averaged"] = scores(
+            locals_average(lambda s, j, k: predict(model, tok, s, j, k)), true_d)
         fit_surveyor(model, tok, sv_seqs, sv)
         res["surveyor_voice"][base] = scores(predict(model, tok, np.full(len(ti), sv), ti, tk), true_d)
         log(f"  speaker voice {res['speaker_voice'][base]['median_rel_err']:.1%}, "

@@ -137,6 +137,46 @@ The model has learned real geometry: its answers on pairs it never saw track the
 
 **What this shows.** Once memorisation is impossible, a small model trained only on distance sentences does build a partial map, enough to make better-than-chance guesses about distances nobody ever stated. Whether it can recover the *truth* from biased sources is still untested. One reason is that the surveyor elicitation is broken. The other is that in this dense world the biases mostly cancel: simply fitting a map to the median claims recovers true distances to about 2%. So the next version needs a stronger model of the world *and* biases that don't average out.
 
+## Fourth run: train longer, and a fixed surveyor test (the map appears, but not reliably)
+
+Same data as the third run, with two changes:
+
+- **The surveyor now knows 12 towns around one place**, so their 66 example distances (5–81 km) fall inside the training range. Before, most were 100–280 km, longer than anything the model had seen.
+- **Training ran for 30,000 steps instead of 12,000.** The best checkpoint is still chosen by loss on the validation half of the never-stated pairs.
+
+There is also a second way to ask for the truth: ask up to 5 speakers who know both towns, in their own voices, and average the answers. Full tables are in [results/heldout_per_speaker_30k.md](results/heldout_per_speaker_30k.md).
+
+All test pairs below were never stated by anyone.
+
+| | Seed 0 | Seed 1 | Seed 2 | 12k-step run (mean) |
+|---|---|---|---|---|
+| Best checkpoint (step) | 30,000 | 10,500 | 13,500 | |
+| **Speaker's voice**, error vs what that speaker would say | **1.6%** | 24.3% | 8.4% | 35% |
+| correlation of log distances | 1.00 | 0.91 | 0.99 | 0.51 |
+| **Surveyor's voice**, error vs truth | 16.3% | **11.2%** | **11.1%** | 53% |
+| Locals' voices averaged, error vs truth | 40.0% | 13.0%* | 29.5% | |
+
+References for the surveyor test (all three seeds are similar):
+
+| Reference | Error vs truth |
+|---|---|
+| Always answer the median claim | 33% |
+| What the locals would actually say, averaged, with no noise | 42% |
+| Shuffled-distance control (seed 0) | 52% |
+| Text-only solvers: map fitted to median claims, scaled by the surveyor | 2.4% |
+| Text-only solvers: joint solver | 1.7% |
+
+\*Seed 1's locals' average is only close to the truth by accident. In the speakers' voices this model is 24% off, and it understates their overestimates.
+
+**What happened.**
+
+1. **With longer training, the model can learn the map almost perfectly.** On seed 0 it predicts what a given speaker would say about a never-mentioned pair to within 1.6%, getting both the geometry and that speaker's personal distortion right. Loss on never-stated pairs tracked training loss all the way to step 30,000.
+2. **But on two of three seeds it switched to memorising instead.** On seeds 1 and 2, loss on never-stated pairs started rising after about 10,000–14,000 steps while training loss kept falling. Their best checkpoints are from before that point, so their maps are partial.
+3. **In the surveyor's voice, the model beats what its sources say: 11–16% error.** The locals overestimate by about 42% on average, and always answering the median claim is 33% off. After seeing 66 true local examples, the model applies most of the correction to pairs nobody mentioned. It is still 5–7 times worse than the text-only solvers, which reach about 2% from the same text.
+4. **The probe now shows a modest difference.** On seed 0, deeper layers locate towns to about 34 km, against about 52 km for the control. The input embeddings are about equally good in both (32 against 34 km), because which towns get mentioned together already reveals where they are. With one control seed, this is suggestive at most.
+
+**Caveat on "knowing more than its sources".** The model's sources are biased, but not in a way that defeats a simple solver. One global correction, worked out from the surveyor's examples, removes most of the bias. So point 3 shows the model can apply that correction to unseen pairs. It does not yet show that it recovers a truth that the sources' consensus hides. That needs the biases that don't cancel, from next step 3.
+
 ## Running it
 
 Requires Python 3.10+.
@@ -159,12 +199,14 @@ python3 -m venv .venv && .venv/bin/pip install torch numpy scipy matplotlib
 .venv/bin/python -m lm.probe --run per_speaker_big   # map probe, a few minutes
 # third run: never-stated pairs, 3 seeds (about 2.5 hours)
 .venv/bin/python -m lm.heldout --condition per_speaker --seeds 3 --steps 12000
+# fourth run: local surveyor, 30k steps (about 5 hours on an M1 Pro)
+.venv/bin/python -m lm.heldout --condition per_speaker --seeds 3 --steps 30000 --tag _30k
 ```
 
 ## Next steps
 
-1. Strengthen the map: train longer and try larger models (FarmShare), keeping the never-stated test pairs.
-2. Fix the elicitation: give the surveyor examples in the same distance range as the training text, and compare against asking in the speakers' voices and averaging.
+1. Make map-learning reliable rather than seed-dependent: try stronger weight decay or dropout, more sentences per pair, and more seeds (FarmShare would make this much faster). Seed 0 shows the map can be learned; seeds 1 and 2 show memorisation still wins sometimes.
+2. Elicitation: the surveyor's voice now works partly (11–16%). Try more surveyor examples, and compare with fine-tuning more than one embedding.
 3. Use biases that don't average out (a shared bias for most speakers, or regional groups with the same distortion), so that the median claims are wrong and recovering the truth is a real test.
 4. Compare the models against the three methods above, across seeds and all three conditions.
 5. Build the hidden-laws world and repeat.

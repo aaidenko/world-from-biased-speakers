@@ -29,6 +29,7 @@ class DenseConfig:
     statements_per_speaker: int = 4000
     heldout_frac: float = 0.05      # of all pairs, never stated by anyone
     anchor_towns: int = 12
+    local_surveyor: bool = True     # False: anchors anywhere (third run; mostly out of range)
     random_noise: float = 0.20
     small_noise: float = 0.05
 
@@ -91,7 +92,16 @@ def make_dense(seed: int, condition: str, cfg: DenseConfig = DenseConfig()) -> D
         x = say(d, r[:, 0], r[:, 1], r[:, 2]) * np.exp(rng.normal(0, noise, len(r)))
         return np.maximum(1, np.round(x))
 
-    anchors = rng.choice(n, size=cfg.anchor_towns, replace=False)
+    if cfg.local_surveyor:
+        # The surveyor knows a dozen towns around one place, so their example
+        # distances fall in the same range as everyone else's (separate RNG so
+        # the speakers' text is identical to the earlier version).
+        srng = np.random.default_rng([seed, CONDITIONS.index(condition), 99])
+        centre = srng.uniform(cfg.radius, cfg.size - cfg.radius, 2)
+        near = np.flatnonzero(np.linalg.norm(world.xy - centre, axis=1) <= cfg.radius)
+        anchors = srng.choice(near, size=cfg.anchor_towns, replace=False)
+    else:
+        anchors = rng.choice(n, size=cfg.anchor_towns, replace=False)
     sv = cfg.n_speakers
     srows = np.array([(sv, a, b) for i, a in enumerate(anchors) for b in anchors[i + 1:]])
     sd = np.maximum(1, np.round(np.linalg.norm(world.xy[srows[:, 1]] - world.xy[srows[:, 2]], axis=1)))
