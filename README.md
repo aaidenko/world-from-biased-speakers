@@ -177,6 +177,36 @@ References for the surveyor test (all three seeds are similar):
 
 **Caveat on "knowing more than its sources".** The model's sources are biased, but not in a way that defeats a simple solver. One global correction, worked out from the surveyor's examples, removes most of the bias. So point 3 shows the model can apply that correction to unseen pairs. It does not yet show that it recovers a truth that the sources' consensus hides. That needs the biases that don't cancel, from next step 3.
 
+## Fifth run: a FarmShare sweep (stronger weight decay makes the map reliable)
+
+The fourth run found the map on one seed in three. To tell training luck from a harder world, the sweep separates the two: **2 worlds × 3 training seeds**, crossed with **4 settings** (weight decay 0.1, the default; 0.3; 1.0; or more dropout). That is 24 runs of 30,000 steps, run as a job array on FarmShare's NVIDIA L40S GPUs. Each run took about 14 minutes, against about 70 on an M1 Pro. Per-run tables are in `results/heldout_per_speaker_sweep_*.md`, and the summary is in [results/sweep_summary.md](results/sweep_summary.md).
+
+All test pairs were never stated by anyone. "Found the map" means under 5% error in a speaker's own voice.
+
+| Setting | Found the map | Speaker's voice (median of 6 runs) | **Surveyor's voice vs truth** (median; range) | Probe, deepest layer (km) |
+|---|---|---|---|---|
+| Weight decay 0.1 (as before) | 1/6 | 10.2% | 16.9% (6–22%) | 31–43 |
+| Weight decay 0.1, dropout 0.3 | 1/6 | 39.4% | 41.1% (13–67%) | 38–54 |
+| **Weight decay 0.3** | **5/6** | **2.7%** | **3.1%** (2.1–11.6%) | 15–25 |
+| **Weight decay 1.0** | **4/6** | **3.2%** | **2.7%** (2.0–6.2%) | 10–18 |
+
+References for the surveyor test, from the same text:
+
+| Reference | Error vs truth |
+|---|---|
+| What the speakers who know both towns would say, averaged, with no noise | 42% |
+| Always answer the median claim | 33% |
+| Text-only solver: map fitted to median claims, scaled by the surveyor | 2.4% |
+| Text-only solver: joint solver, which knows the form of the bias | 1.7% |
+
+**What this shows.**
+
+1. **The setting was the problem, not the world.** With the default weight decay, each world was learned well by some training seeds and badly by others. Even the same seed on different hardware differed: world 0, seed 0 reached 1.6% on the Mac and 10.8% on the GPU. With weight decay 0.3 or 1.0, nearly every run learned the map, and loss on never-stated pairs tracked training loss to the end. Weight decay penalises large weights. That makes storing ~480,000 separate pair facts expensive, while a 2-number position per town stays cheap. Dropout did the opposite and made things worse.
+2. **In the surveyor's voice, the model is about as accurate as the text-only solvers:** a median of about 3% error on pairs nobody ever stated. Every sentence the model was trained on came from speakers whose consensus is about 42% too long. The only true information it got was 66 sentences, fitted into a single speaker embedding *after* training. Across 2,000 towns, that is enough to unlock answers about as accurate as fitting a map to all the text directly.
+3. **The probe improves along with behaviour.** With weight decay 1.0, every layer locates towns to 10–18 km. With the default, it was 31–43 km, and the shuffled-distance control was about 52 km. One caveat: no control was trained at the higher weight decay, and co-occurrence alone gave about 34 km in the input embeddings before. So the behavioural tests remain the main evidence.
+
+**Caveat, unchanged.** The bias here can be undone with one global correction. Each speaker's distortion is personal, so those distortions average out, and what's left is a shared tendency to overestimate. So this shows a small model can learn a near-exact world model from biased text alone, and can be steered to the truth by a handful of true examples. It does not yet show the model recovering a truth that the sources' consensus distorts *unevenly* across the map. That is the next test, and there is now a reliable recipe for it.
+
 ## Running it
 
 Requires Python 3.10+.
@@ -218,9 +248,9 @@ sbatch farmshare/sweep.sbatch  # 24 runs: 4 settings x 2 worlds x 3 training see
 
 ## Next steps
 
-1. Make map-learning reliable rather than seed-dependent: try stronger weight decay or dropout, more sentences per pair, and more seeds (FarmShare would make this much faster). Seed 0 shows the map can be learned; seeds 1 and 2 show memorisation still wins sometimes.
-2. Elicitation: the surveyor's voice now works partly (11–16%). Try more surveyor examples, and compare with fine-tuning more than one embedding.
-3. Use biases that don't average out (a shared bias for most speakers, or regional groups with the same distortion), so that the median claims are wrong and recovering the truth is a real test.
+1. ~~Make map-learning reliable.~~ Done: weight decay 0.3–1.0 (fifth run). Remaining: a shuffled-distance control at the higher weight decay, for the probe.
+2. Elicitation: the surveyor's voice now matches the text-only solvers (about 3%). Test how few true examples it needs (66 → 10 → 3), and whether they must be local.
+3. **Next:** use biases that don't average out (a shared bias for most speakers, or regional groups with the same distortion), so that the median claims are wrong and recovering the truth is a real test.
 4. Compare the models against the three methods above, across seeds and all three conditions.
 5. Build the hidden-laws world and repeat.
 6. Scale up model size, and compare from-scratch training with fine-tuning pretrained open models.

@@ -1,0 +1,28 @@
+device cuda; DenseConfig(n_towns=2000, size=200.0, n_speakers=240, radius=50.0, statements_per_speaker=4000, heldout_frac=0.05, anchor_towns=12, local_surveyor=True, random_noise=0.2, small_noise=0.05); {'weight_decay': 0.1, 'dropout': 0.3, 'batch': 1024, 'lr': 0.001}
+seed 0: 960000 sentences, 477551 distinct pairs, mentioned 2.01 times on average (47% only once)
+  test: 20000 never-stated pairs in a speaker's voice, 20000 for the surveyor (92% known to at least one speaker)
+  text-only solvers done (287s)
+world 0, training seed 0: pretraining LM {'weight_decay': 0.1, 'dropout': 0.3, 'batch': 1024, 'lr': 0.001}
+  step   1500  train 2.441  never-stated pairs 2.402  (24s)
+  step   3000  train 2.092  never-stated pairs 2.089  (47s)
+  step   4500  train 2.066  never-stated pairs 2.074  (70s)
+  step   6000  train 2.070  never-stated pairs 2.063  (92s)
+  step   7500  train 2.036  never-stated pairs 2.027  (115s)
+  step   9000  train 2.015  never-stated pairs 2.009  (138s)
+  step  10500  train 1.996  never-stated pairs 1.988  (161s)
+  step  12000  train 1.976  never-stated pairs 1.965  (184s)
+  step  13500  train 1.949  never-stated pairs 1.937  (207s)
+  step  15000  train 1.929  never-stated pairs 1.919  (230s)
+  step  16500  train 1.917  never-stated pairs 1.895  (253s)
+  step  18000  train 1.880  never-stated pairs 1.873  (275s)
+  step  19500  train 1.858  never-stated pairs 1.847  (298s)
+  step  21000  train 1.847  never-stated pairs 1.830  (321s)
+  step  22500  train 1.832  never-stated pairs 1.827  (344s)
+  step  24000  train 1.826  never-stated pairs 1.821  (367s)
+  step  25500  train 1.820  never-stated pairs 1.820  (390s)
+  step  27000  train 1.814  never-stated pairs 1.821  (413s)
+  step  28500  train 1.807  never-stated pairs 1.822  (436s)
+  step  30000  train 1.808  never-stated pairs 1.823  (459s)
+  best never-stated-pair loss 1.820 at step 25500
+  probe (km by layer): [31.9, 42.7, 43.2, 43.8, 43.8]
+  speaker voice 4.3%, surveyor voice 13.2%
