@@ -164,3 +164,15 @@ def joint(p: Parsed, x_init: np.ndarray) -> np.ndarray:
     theta0 = np.concatenate([x_init.ravel(), np.tile([1.0, 0.0, 1.0], ns)])
     out = least_squares(res, theta0, jac=jac, method="trf", max_nfev=1000)
     return out.x[:nx].reshape(n, 2)
+
+
+def rescale_to_surveyor(p: Parsed, x: np.ndarray) -> np.ndarray:
+    """Fix the overall scale exactly from the surveyor's distances.
+
+    In `joint`, scaling every speaker's distortion up and the map down fits the
+    speakers equally well; only the surveyor's few sentences pin the scale, and
+    with ~1M other sentences the optimiser can stop before settling it.
+    """
+    s = p.spk == p.surveyor
+    u = np.linalg.norm(x[p.j[s]] - x[p.k[s]], axis=1)
+    return x * np.exp(np.median(np.log(p.d[s]) - np.log(u)))

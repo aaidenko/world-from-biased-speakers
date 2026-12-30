@@ -19,6 +19,28 @@ from .solvers import Parsed
 from .speakers import CONDITIONS, _homes, _personal_distortion, _speaker_names
 from .world import World, make_world, mountain_warp
 
+# "regional": each speaker's sense of scale depends on where they live. Western
+# speakers are about right; eastern speakers overestimate by up to ~60%. Every
+# speaker still has a personal stretch direction. Because speakers mostly
+# describe towns near home, the consensus is right in the west and too long in
+# the east, so no single global correction fixes it. The truth is still
+# recoverable in principle: in the middle, western and eastern speakers describe
+# the same pairs, which pins down how their scales relate. The surveyor's true
+# examples all come from the west.
+DENSE_CONDITIONS = CONDITIONS + ("regional",)
+
+
+def regional_scale(x, size):
+    return 1.0 + 0.6 / (1.0 + np.exp(-(x - 0.6 * size) / (0.06 * size)))
+
+
+def _regional_distortion(rng, home, size):
+    theta = rng.uniform(0, np.pi)
+    stretch = rng.uniform(1.0, 1.4)
+    scale = regional_scale(home[0], size) * np.exp(rng.normal(0, 0.05))
+    r = np.array([[np.cos(theta), -np.sin(theta)], [np.sin(theta), np.cos(theta)]])
+    return scale * r @ np.diag([stretch, 1.0]) @ r.T
+
 
 @dataclass
 class DenseConfig:
@@ -62,16 +84,21 @@ def say(d: Dense, spk: np.ndarray, j: np.ndarray, k: np.ndarray) -> np.ndarray:
 
 
 def make_dense(seed: int, condition: str, cfg: DenseConfig = DenseConfig()) -> Dense:
-    assert condition in CONDITIONS
+    assert condition in DENSE_CONDITIONS
     world = make_world(np.random.default_rng(seed), cfg.n_towns, cfg.size)
-    rng = np.random.default_rng([seed, CONDITIONS.index(condition), 7])
+    rng = np.random.default_rng([seed, DENSE_CONDITIONS.index(condition), 7])
     n = cfg.n_towns
     split = _pair_split(rng, n, cfg.heldout_frac)
     perceived = mountain_warp(world.xy, cfg.size) if condition == "shared" else world.xy
     homes = _homes(rng, cfg.n_speakers, cfg.size)
     names = _speaker_names(rng, cfg.n_speakers)
-    dist = np.stack([_personal_distortion(rng) if condition == "per_speaker" else np.eye(2)
-                     for _ in range(cfg.n_speakers)] + [np.eye(2)])
+    def distortion(s):
+        if condition == "per_speaker":
+            return _personal_distortion(rng)
+        if condition == "regional":
+            return _regional_distortion(rng, homes[s], cfg.size)
+        return np.eye(2)
+    dist = np.stack([distortion(s) for s in range(cfg.n_speakers)] + [np.eye(2)])
     noise = cfg.random_noise if condition == "random" else cfg.small_noise
     d = Dense(world, None, homes, dist, perceived, split, None)
 
@@ -96,9 +123,13 @@ def make_dense(seed: int, condition: str, cfg: DenseConfig = DenseConfig()) -> D
         # The surveyor knows a dozen towns around one place, so their example
         # distances fall in the same range as everyone else's (separate RNG so
         # the speakers' text is identical to the earlier version).
-        srng = np.random.default_rng([seed, CONDITIONS.index(condition), 99])
-        centre = srng.uniform(cfg.radius, cfg.size - cfg.radius, 2)
-        near = np.flatnonzero(np.linalg.norm(world.xy - centre, axis=1) <= cfg.radius)
+        srng = np.random.default_rng([seed, DENSE_CONDITIONS.index(condition), 99])
+        if condition == "regional":  # in the west, where speakers are about right
+            centre = np.array([0.2 * cfg.size, srng.uniform(0.3, 0.7) * cfg.size])
+            r = 0.15 * cfg.size
+        else:
+            centre, r = srng.uniform(cfg.radius, cfg.size - cfg.radius, 2), cfg.radius
+        near = np.flatnonzero(np.linalg.norm(world.xy - centre, axis=1) <= r)
         anchors = srng.choice(near, size=cfg.anchor_towns, replace=False)
     else:
         anchors = rng.choice(n, size=cfg.anchor_towns, replace=False)

@@ -34,6 +34,8 @@ from .run_lm import CTX, DEVICE, Tokenizer, batches, fit_surveyor
 
 ROOT = Path(__file__).resolve().parent.parent
 BINS = [(1, 25), (25, 50), (50, 75), (75, 100)]
+# Map regions by the pair's midpoint (fractions of the map width), for the regional-bias world.
+REGIONS = [("west", 0.0, 0.35), ("middle", 0.35, 0.65), ("east", 0.65, 1.01)]
 
 
 def pretrain(tok, seqs, val_seqs, steps, seed, log, batch=1024, lr=1e-3, weight_decay=0.1,
@@ -102,7 +104,7 @@ def town_states(model, tok, n_towns, speakers):
     return acc / len(speakers)
 
 
-def scores(pred, target):
+def scores(pred, target, mid=None):
     ok = ~np.isnan(pred) & (pred > 0)
     rel = np.abs(pred / target - 1)
     r = np.corrcoef(np.log(pred[ok]), np.log(target[ok]))[0, 1] if ok.sum() > 2 else np.nan
@@ -112,6 +114,9 @@ def scores(pred, target):
         m = (target >= lo) & (target < hi)
         if m.sum():
             out["bins"][f"{lo}-{hi}"] = float(np.nanmedian(rel[m]))
+    if mid is not None:
+        out["regions"] = {name: float(np.nanmedian(rel[(mid >= lo) & (mid < hi)]))
+                          for name, lo, hi in REGIONS if ((mid >= lo) & (mid < hi)).any()}
     return out
 
 
@@ -163,8 +168,10 @@ def run_seed(condition, seed, steps, log, cfg, ckpt_dir, controls, train_seed=No
     pick = rng.permutation(len(vs_i))[:20000]
     vs_i, vs_k, vs_spk = vs_i[pick], vs_k[pick], vs_spk[pick]
     vs_target = say(d, vs_spk, vs_i, vs_k)
+    mid_v = (w.xy[vs_i, 0] + w.xy[vs_k, 0]) / 2 / cfg.size
     pick = rng.permutation(len(ti))[:20000]
     ti, tk, true_d = ti[pick], tk[pick], true_d[pick]
+    mid_t = (w.xy[ti, 0] + w.xy[tk, 0]) / 2 / cfg.size
     # Up to 5 speakers who know both towns of each surveyor test pair, for the
     # "ask the locals and average" elicitation.
     kn = home_d[:, ti] & home_d[:, tk]
@@ -189,20 +196,20 @@ def run_seed(condition, seed, steps, log, cfg, ckpt_dir, controls, train_seed=No
     t0 = time.time()
     x_major = majority_map(p)
     x_corr = solvers.corrected(p, x_major)
-    x_joint = solvers.joint(p, x_corr)
+    x_joint = solvers.rescale_to_surveyor(p, solvers.joint(p, x_corr))
     log(f"  text-only solvers done ({time.time() - t0:.0f}s)")
     dist = lambda x: np.linalg.norm(x[ti] - x[tk], axis=1)
     res = {"seed": seed, "train_seed": train_seed, "hp": hp, "n_train": int(train.sum()), "mean_mentions": float(count.mean()),
            "speaker_voice": {}, "surveyor_voice": {}, "probe": {}, "curves": {},
            "best_step": {}}
-    res["surveyor_voice"]["majority map"] = scores(dist(align(x_major, w.xy)), true_d)
-    res["surveyor_voice"]["corrected map"] = scores(dist(x_corr), true_d)
-    res["surveyor_voice"]["joint solver"] = scores(dist(x_joint), true_d)
+    res["surveyor_voice"]["majority map"] = scores(dist(align(x_major, w.xy)), true_d, mid_t)
+    res["surveyor_voice"]["corrected map"] = scores(dist(x_corr), true_d, mid_t)
+    res["surveyor_voice"]["joint solver"] = scores(dist(x_joint), true_d, mid_t)
     res["surveyor_voice"]["locals' own (biased) distances averaged, no noise"] = scores(
-        locals_average(lambda s, j, k: say(d, s, j, k)), true_d)
+        locals_average(lambda s, j, k: say(d, s, j, k)), true_d, mid_t)
     med_claim = np.median(p.d[train])
-    res["speaker_voice"]["constant (median claim)"] = scores(np.full(len(vs_i), med_claim), vs_target)
-    res["surveyor_voice"]["constant (median claim)"] = scores(np.full(len(ti), med_claim), true_d)
+    res["speaker_voice"]["constant (median claim)"] = scores(np.full(len(vs_i), med_claim), vs_target, mid_v)
+    res["surveyor_voice"]["constant (median claim)"] = scores(np.full(len(ti), med_claim), true_d, mid_t)
 
     chance = cv_rmse(np.zeros((n, 1)), w.xy, np.random.default_rng(0))
     res["probe"]["chance_km"] = chance
@@ -217,14 +224,14 @@ def run_seed(condition, seed, steps, log, cfg, ckpt_dir, controls, train_seed=No
         res["curves"][base], res["best_step"][base] = curve, best[1]
         torch.save(best[2], ckpt_dir / f"world{seed}_train{train_seed}_{slug}_best.pt")
         model.load_state_dict(best[2]); model.eval()
-        res["speaker_voice"][base] = scores(predict(model, tok, vs_spk, vs_i, vs_k), vs_target)
+        res["speaker_voice"][base] = scores(predict(model, tok, vs_spk, vs_i, vs_k), vs_target, mid_v)
         st = town_states(model, tok, n, probe_spk)
         res["probe"][base] = [cv_rmse(st[l], w.xy, np.random.default_rng(1)) for l in range(len(st))]
         log(f"  probe (km by layer): {[round(v, 1) for v in res['probe'][base]]}")
         res["surveyor_voice"][f"{base}, locals' voices averaged"] = scores(
-            locals_average(lambda s, j, k: predict(model, tok, s, j, k)), true_d)
+            locals_average(lambda s, j, k: predict(model, tok, s, j, k)), true_d, mid_t)
         fit_surveyor(model, tok, sv_seqs, sv)
-        res["surveyor_voice"][base] = scores(predict(model, tok, np.full(len(ti), sv), ti, tk), true_d)
+        res["surveyor_voice"][base] = scores(predict(model, tok, np.full(len(ti), sv), ti, tk), true_d, mid_t)
         log(f"  speaker voice {res['speaker_voice'][base]['median_rel_err']:.1%}, "
             f"surveyor voice {res['surveyor_voice'][base]['median_rel_err']:.1%}")
     torch.manual_seed(train_seed)
@@ -241,13 +248,15 @@ def summarise(condition, rs, steps):
              "true distance (km).", ""]
     for key, title in (("speaker_voice", "In a speaker's own voice, vs what that speaker would say"),
                        ("surveyor_voice", "In the surveyor's voice, vs the true distance")):
-        hdr = " | ".join(f"{lo}-{hi}" for lo, hi in BINS)
+        hdr = " | ".join([f"{lo}-{hi} km" for lo, hi in BINS] + [r[0] for r in REGIONS])
         lines += [f"**{title}**", "", f"| Method | Median error | Log corr. | {hdr} |",
-                  "|---|---|---|" + "---|" * len(BINS)]
+                  "|---|---|---|" + "---|" * (len(BINS) + len(REGIONS))]
         for meth in rs[0][key]:
             vals = [r[key][meth] for r in rs if meth in r[key]]
             bins = " | ".join(f"{m([v['bins'].get(f'{lo}-{hi}', np.nan) for v in vals]) * 100:.0f}%"
                               for lo, hi in BINS)
+            bins += " | " + " | ".join(
+                f"{m([v.get('regions', {}).get(r[0], np.nan) for v in vals]) * 100:.0f}%" for r in REGIONS)
             lines.append(f"| {meth} | {m([v['median_rel_err'] for v in vals]) * 100:.1f}% | "
                          f"{m([v['log_corr'] for v in vals]):.2f} | {bins} |")
         lines.append("")
