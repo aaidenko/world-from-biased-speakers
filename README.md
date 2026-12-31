@@ -1,13 +1,30 @@
 # World from biased speakers
 
-**Can a model trained only on what people say recover what the world is actually like, when every speaker is wrong in their own way?**
+**Is a language model a compressed model of the world?**
 
-Most tests of whether language models are "world models" ask them facts, and the answers mostly reflect what was in the training data. This project asks a harder question: if no single source in the training text is accurate, can a model still reconstruct the true world? If it can, it knows something none of its sources knew.
+Text is produced by a world. If so, the cheapest way to predict text may be to rebuild the world that produced it, rather than to remember the text. "Language models are world models" bundles two claims:
 
-The plan has two stages:
+1. **Language is a compressed trace of the world.** Its regularities exist because the world has structure.
+2. **A model trained to compress language ends up holding a compressed model of that world**, not a compressed copy of the text.
 
-1. **Map pilot (this repo, now).** A world of invented towns, described by speakers whose distance claims are biased. This stage checks the pipeline and asks whether the truth can be recovered from the text *at all*, before any language model is trained.
-2. **Hidden-laws world (next, the main experiment).** For example, boiling points depend on pressure, but each speaker lives at one altitude and reports what they see as universal. No speaker states the law; it can only be worked out by combining reports.
+Fact quizzes can't separate these: a model can answer "water boils at 100 °C" by remembering the sentence. This project builds small invented worlds where the two can be told apart. Speakers describe a hidden world, each with a consistent bias of their own, so almost no sentence is exactly true and most true facts are never stated. A model that compresses only the text can, at best, repeat what was said. A model that compresses the world behind the text can answer questions nobody asked, and can even correct its sources.
+
+The method throughout: train a small language model from scratch on the text alone, then ask it about things that never appear in the text.
+
+### Stages
+
+1. **Map world (done: six runs, below).** Invented towns; speakers state biased distances. This built the pipeline and gave the first answers.
+2. **Compression sweep (next; plan in [COMPRESSION_SWEEP.md](COMPRESSION_SWEEP.md)).** Vary how hard the model is pushed to compress (weight decay, model size, amount of text) and measure where it switches from memorising sentences to holding a map, alongside how many bits it needs for the text.
+3. **Hidden-laws world (after the sweep, the main experiment).** For example, boiling points depend on pressure, but each speaker lives at one altitude and reports what they see as universal. No speaker states the law. The most compact description of the text *is* the law, so this is the cleanest test of claim 2.
+
+### Findings so far (map world)
+
+- **Without pressure to compress, the model stores the text.** With 200 towns, every pair was stated about 12 times and the model learned a lookup table, with no map inside (first and second runs).
+- **When pairs rarely repeat, a map appears, and compression pressure decides whether it does.** With 2,000 towns and 5% of pairs never stated, weight decay 0.1 found the map in 1 of 6 runs; weight decay 0.3–1.0 found it in 9 of 12. The model then predicts pairs nobody ever stated to within about 3%. Weight decay makes large weights costly: storing ~480,000 pair facts is expensive, while 2 coordinates per town are cheap (fifth run).
+- **The compressed world can be more accurate than its sources.** With 66 true sentences fitted into one new speaker after training, the model's answers are about 3% off the truth, while the speakers' own consensus is 42% off (fifth run). When the consensus is wrong unevenly (right in the west, 55% off in the east), the model is 14% off in the east: far better than its sources, short of the 2% a solver that knows the form of the bias gets (sixth run).
+- **A linear probe for town coordinates is not evidence here.** Which towns are mentioned together already gives their location, and a model trained on shuffled distances probes as well as the real one. The evidence is behavioural: answers about never-stated pairs.
+
+The sections below are the lab notebook, run by run.
 
 ## The map pilot
 
@@ -273,12 +290,13 @@ sbatch farmshare/sweep.sbatch  # 24 runs: 4 settings x 2 worlds x 3 training see
 
 ## Next steps
 
-1. ~~Make map-learning reliable.~~ Done: weight decay 0.3–1.0 (fifth run). The control at the higher weight decay (sixth run) probes better than the model, so the coordinate probe is dropped as evidence.
-2. Elicitation: test how few true examples the surveyor's voice needs (66 → 10 → 3), and whether surveyor sentences from the east close the gap to the joint solver.
-3. ~~Biases that don't average out.~~ Done (sixth run): the model beats the consensus in the east (14% vs 55%) but does not reach the truth (2%). **Next:** close that gap: stronger weight decay, more text, or a larger model; and check whether the error comes from the map or from the elicitation.
-4. Compare the models against the three methods above, across seeds and all three conditions.
-5. Build the hidden-laws world and repeat.
-6. Scale up model size, and compare from-scratch training with fine-tuning pretrained open models.
+1. **Next: the compression sweep** ([COMPRESSION_SWEEP.md](COMPRESSION_SWEEP.md)). Measure when compression pressure turns a text-memoriser into a world model, with code length measured alongside.
+2. **Then: the hidden-laws world**, with the same measures.
+3. Scale up model size, and compare from-scratch training with fine-tuning pretrained open models.
+
+Parked (side questions about reading the model out, not about compression):
+- Whether the sixth run's eastern gap is in the map or in the elicitation. `lm/elicit.py` refits the surveyor on true sentences from different regions. On one checkpoint, eastern examples cut the eastern error from 18% to 7%, but even 2,000 true pairs spread over the map left the east at 8% (west 3%). So part of the gap is in the map itself. One model only, so this is preliminary.
+- How few true examples the surveyor needs (66 → 10 → 3).
 
 ## Related work
 
