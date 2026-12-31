@@ -28,6 +28,7 @@ import torch
 from pilot import solvers
 from pilot.dense import DenseConfig, make_dense, median_claims_fast, say, to_text
 
+from .codelength import marginal_bits, noisy_claims, world_bits
 from .model import GPT
 from .probe import align, cv_rmse
 from .run_lm import CTX, DEVICE, Tokenizer, batches, fit_surveyor
@@ -39,9 +40,9 @@ REGIONS = [("west", 0.0, 0.35), ("middle", 0.35, 0.65), ("east", 0.65, 1.01)]
 
 
 def pretrain(tok, seqs, val_seqs, steps, seed, log, batch=1024, lr=1e-3, weight_decay=0.1,
-             dropout=0.1):
+             dropout=0.1, d_model=256, layers=4):
     torch.manual_seed(seed)
-    model = GPT(len(tok.itos), CTX, dropout=dropout).to(DEVICE)
+    model = GPT(len(tok.itos), CTX, d=d_model, layers=layers, dropout=dropout).to(DEVICE)
     opt = torch.optim.AdamW(model.parameters(), lr=lr, weight_decay=weight_decay, betas=(0.9, 0.98))
     sched = torch.optim.lr_scheduler.OneCycleLR(opt, max_lr=lr, total_steps=steps, pct_start=0.05)
     gen = batches(seqs, batch, np.random.default_rng(seed))
@@ -88,6 +89,27 @@ def predict(model, tok, spk, j, k):
 
 
 @torch.no_grad()
+def distance_bits(model, tok, seqs):
+    """Mean bits per sentence for the distance (its digits and "km"), given the
+    speaker and the two towns: the code length of the claim itself."""
+    model.eval()
+    total, n = 0.0, 0
+    for start in range(0, len(seqs), 8192):
+        x = torch.tensor(seqs[start:start + 8192], device=DEVICE)
+        logits = model(x[:, :-1])
+        tgt = x[:, 1:]
+        nll = torch.nn.functional.cross_entropy(logits.transpose(1, 2), tgt, reduction="none")
+        keep = (tgt != 0) & (torch.arange(tgt.shape[1], device=DEVICE) >= 5)  # after "is"
+        total += (nll * keep).sum().item()
+        n += len(x)
+    return total / n / np.log(2)
+
+
+def weight_norm(model):
+    return float(torch.sqrt(sum((p.detach().float() ** 2).sum() for p in model.parameters())))
+
+
+@torch.no_grad()
 def town_states(model, tok, n_towns, speakers):
     model.eval()
     acc = None
@@ -126,20 +148,34 @@ def majority_map(p):
     return solvers._fit_map(len(p.towns), a, b, med, x0)
 
 
-def run_seed(condition, seed, steps, log, cfg, ckpt_dir, controls, train_seed=None, hp=None):
+def run_seed(condition, seed, steps, log, cfg, ckpt_dir, controls, train_seed=None, hp=None,
+             sweep_only=False, prefix=None):
     """`seed` picks the world (towns, speakers, biases, held-out pairs, noise);
-    `train_seed` picks the model's starting weights and batch order."""
+    `train_seed` picks the model's starting weights and batch order.
+
+    sweep_only: skip the text-only solvers, the probe, the surveyor and the
+    checkpoint (compression sweep). prefix=(a, b): train on the first fraction a
+    of the (shuffled) training sentences and also report bits on the block
+    [a, b), for prequential code length."""
     train_seed = seed if train_seed is None else train_seed
     hp = hp or {}
     d = make_dense(seed, condition, cfg)
     p, w = d.parsed, d.world
-    data_dir = ROOT / "data" / "heldout" / f"{condition}_seed{seed}"
-    data_dir.mkdir(parents=True, exist_ok=True)
-    (data_dir / "corpus.txt").write_text(to_text(p))
+    if not sweep_only:
+        data_dir = ROOT / "data" / "heldout" / f"{condition}_seed{seed}"
+        data_dir.mkdir(parents=True, exist_ok=True)
+        (data_dir / "corpus.txt").write_text(to_text(p))
     sv = p.surveyor
     tok = Tokenizer(p.towns, len(p.speakers))
     is_sv = p.spk == sv
     train = ~is_sv
+    noise = cfg.random_noise if condition == "random" else cfg.small_noise
+    next_block = None
+    if prefix:
+        idx = np.random.default_rng(seed + 300).permutation(np.flatnonzero(train))
+        a, b = int(prefix[0] * len(idx)), int(prefix[1] * len(idx))
+        train = np.zeros_like(train); train[idx[:a]] = True
+        next_block = idx[a:b]
     _, _, _, count = median_claims_fast(solvers.Parsed(p.towns, p.speakers, p.spk[train],
                                                        p.j[train], p.k[train], p.d[train]))
     log(f"seed {seed}: {train.sum()} sentences, {len(count)} distinct pairs, "
@@ -176,7 +212,7 @@ def run_seed(condition, seed, steps, log, cfg, ckpt_dir, controls, train_seed=No
     # "ask the locals and average" elicitation.
     kn = home_d[:, ti] & home_d[:, tk]
     loc_pair, loc_spk = [], []
-    for c in range(len(ti)):
+    for c in range(0 if sweep_only else len(ti)):
         who = np.flatnonzero(kn[:, c])
         who = rng.permutation(who)[:5]
         loc_pair += [c] * len(who); loc_spk += who.tolist()
@@ -193,26 +229,47 @@ def run_seed(condition, seed, steps, log, cfg, ckpt_dir, controls, train_seed=No
             out = np.where(c > 0, s / np.maximum(c, 1), np.nan)
         return out
 
-    t0 = time.time()
-    x_major = majority_map(p)
-    x_corr = solvers.corrected(p, x_major)
-    x_joint = solvers.rescale_to_surveyor(p, solvers.joint(p, x_corr))
-    log(f"  text-only solvers done ({time.time() - t0:.0f}s)")
     dist = lambda x: np.linalg.norm(x[ti] - x[tk], axis=1)
     res = {"seed": seed, "train_seed": train_seed, "hp": hp, "n_train": int(train.sum()), "mean_mentions": float(count.mean()),
+           "per_speaker": cfg.statements_per_speaker, "prefix": prefix,
            "speaker_voice": {}, "surveyor_voice": {}, "probe": {}, "curves": {},
-           "best_step": {}}
-    res["surveyor_voice"]["majority map"] = scores(dist(align(x_major, w.xy)), true_d, mid_t)
-    res["surveyor_voice"]["corrected map"] = scores(dist(x_corr), true_d, mid_t)
-    res["surveyor_voice"]["joint solver"] = scores(dist(x_joint), true_d, mid_t)
-    res["surveyor_voice"]["locals' own (biased) distances averaged, no noise"] = scores(
-        locals_average(lambda s, j, k: say(d, s, j, k)), true_d, mid_t)
+           "best_step": {}, "bits": {}, "bits_ref": {}, "weight_norm": {}, "n_params": None}
+    if not sweep_only:
+        t0 = time.time()
+        x_major = majority_map(p)
+        x_corr = solvers.corrected(p, x_major)
+        x_joint = solvers.rescale_to_surveyor(p, solvers.joint(p, x_corr))
+        log(f"  text-only solvers done ({time.time() - t0:.0f}s)")
+        res["surveyor_voice"]["majority map"] = scores(dist(align(x_major, w.xy)), true_d, mid_t)
+        res["surveyor_voice"]["corrected map"] = scores(dist(x_corr), true_d, mid_t)
+        res["surveyor_voice"]["joint solver"] = scores(dist(x_joint), true_d, mid_t)
+        res["surveyor_voice"]["locals' own (biased) distances averaged, no noise"] = scores(
+            locals_average(lambda s, j, k: say(d, s, j, k)), true_d, mid_t)
+
+    # Code length of the claims: a sample of training sentences, the never-stated
+    # test pairs (each with a noisy claim from a speaker who knows both towns),
+    # and for prequential runs the next block of training text.
+    brng = np.random.default_rng(seed + 400)
+    tr_idx = brng.choice(np.flatnonzero(train), min(50000, int(train.sum())), replace=False)
+    ns_claim = noisy_claims(d, vs_spk, vs_i, vs_k, noise, np.random.default_rng(seed + 500))
+    bit_sets = {"train": (p.spk[tr_idx], p.j[tr_idx], p.k[tr_idx], p.d[tr_idx]),
+                "never_stated": (vs_spk, vs_i, vs_k, ns_claim)}
+    if next_block is not None and len(next_block):
+        nb = next_block[:50000]
+        bit_sets["next_block"] = (p.spk[nb], p.j[nb], p.k[nb], p.d[nb])
+        res["next_block_size"] = int(len(next_block))
+    for name, (s_, j_, k_, x_) in bit_sets.items():
+        res["bits_ref"][name] = {"marginal": marginal_bits(p.d[train], x_),
+                                 "world model": world_bits(d, s_, j_, k_, x_, noise)}
+    bit_seqs = {name: [tok.sentence(*r) for r in zip(*v)] for name, v in bit_sets.items()}
+    log("  reference bits per distance: " + "; ".join(
+        f"{n} marginal {r['marginal']:.2f}, world {r['world model']:.2f}" for n, r in res["bits_ref"].items()))
     med_claim = np.median(p.d[train])
     res["speaker_voice"]["constant (median claim)"] = scores(np.full(len(vs_i), med_claim), vs_target, mid_v)
     res["surveyor_voice"]["constant (median claim)"] = scores(np.full(len(ti), med_claim), true_d, mid_t)
 
-    chance = cv_rmse(np.zeros((n, 1)), w.xy, np.random.default_rng(0))
-    res["probe"]["chance_km"] = chance
+    if not sweep_only:
+        res["probe"]["chance_km"] = cv_rmse(np.zeros((n, 1)), w.xy, np.random.default_rng(0))
     probe_spk = np.random.default_rng(seed).choice(len(p.speakers) - 1, 24, replace=False)
 
     runs = [("LM", "lm", p.d[train])] + ([("LM, scrambled control", "control", shuffled)]
@@ -222,9 +279,18 @@ def run_seed(condition, seed, steps, log, cfg, ckpt_dir, controls, train_seed=No
         model, best, curve = pretrain(tok, seqs(p.spk[train], p.j[train], p.k[train], dists),
                                       val_seqs, steps, train_seed, log, **hp)
         res["curves"][base], res["best_step"][base] = curve, best[1]
-        torch.save(best[2], ckpt_dir / f"world{seed}_train{train_seed}_{slug}_best.pt")
+        res["n_params"] = sum(q.numel() for q in model.parameters())
+        if not sweep_only:
+            torch.save(best[2], ckpt_dir / f"world{seed}_train{train_seed}_{slug}_best.pt")
         model.load_state_dict(best[2]); model.eval()
         res["speaker_voice"][base] = scores(predict(model, tok, vs_spk, vs_i, vs_k), vs_target, mid_v)
+        res["bits"][base] = {name: distance_bits(model, tok, s) for name, s in bit_seqs.items()}
+        res["weight_norm"][base] = weight_norm(model)
+        log(f"  speaker voice {res['speaker_voice'][base]['median_rel_err']:.1%}; bits per distance "
+            + ", ".join(f"{k} {v:.2f}" for k, v in res["bits"][base].items())
+            + f"; weight norm {res['weight_norm'][base]:.1f}")
+        if sweep_only:
+            continue
         st = town_states(model, tok, n, probe_spk)
         res["probe"][base] = [cv_rmse(st[l], w.xy, np.random.default_rng(1)) for l in range(len(st))]
         log(f"  probe (km by layer): {[round(v, 1) for v in res['probe'][base]]}")
@@ -234,9 +300,10 @@ def run_seed(condition, seed, steps, log, cfg, ckpt_dir, controls, train_seed=No
         res["surveyor_voice"][base] = scores(predict(model, tok, np.full(len(ti), sv), ti, tk), true_d, mid_t)
         log(f"  speaker voice {res['speaker_voice'][base]['median_rel_err']:.1%}, "
             f"surveyor voice {res['surveyor_voice'][base]['median_rel_err']:.1%}")
-    torch.manual_seed(train_seed)
-    st = town_states(GPT(len(tok.itos), CTX).to(DEVICE), tok, n, probe_spk)
-    res["probe"]["untrained"] = [cv_rmse(st[l], w.xy, np.random.default_rng(1)) for l in range(len(st))]
+    if not sweep_only:
+        torch.manual_seed(train_seed)
+        st = town_states(GPT(len(tok.itos), CTX).to(DEVICE), tok, n, probe_spk)
+        res["probe"]["untrained"] = [cv_rmse(st[l], w.xy, np.random.default_rng(1)) for l in range(len(st))]
     return res
 
 
@@ -260,6 +327,19 @@ def summarise(condition, rs, steps):
             lines.append(f"| {meth} | {m([v['median_rel_err'] for v in vals]) * 100:.1f}% | "
                          f"{m([v['log_corr'] for v in vals]):.2f} | {bins} |")
         lines.append("")
+    if rs[0].get("bits"):
+        names = list(rs[0]["bits_ref"])
+        lines += ["**Bits per stated distance** (the claim's digits and \"km\", given speaker and towns)", "",
+                  "| Description | " + " | ".join(names) + " |", "|---|" + "---|" * len(names)]
+        for ref in ("marginal", "world model"):
+            lines.append(f"| reference: {ref} | " + " | ".join(
+                f"{m([r['bits_ref'][x][ref] for r in rs]):.2f}" for x in names) + " |")
+        for meth in rs[0]["bits"]:
+            lines.append(f"| {meth} | " + " | ".join(
+                f"{m([r['bits'][meth][x] for r in rs if meth in r['bits']]):.2f}" for x in names) + " |")
+        lines.append("")
+    if "untrained" not in rs[0]["probe"]:
+        return "\n".join(lines)
     nl = len(rs[0]["probe"]["untrained"])
     lines += [f"**Probe for town coordinates** (held-out towns, km; predicting the average "
               f"position gives {m([r['probe']['chance_km'] for r in rs]):.1f} km)", "",
@@ -288,10 +368,17 @@ def main():
     ap.add_argument("--dropout", type=float, default=0.1)
     ap.add_argument("--batch", type=int, default=1024)
     ap.add_argument("--lr", type=float, default=1e-3)
+    ap.add_argument("--d-model", type=int, default=256)
+    ap.add_argument("--layers", type=int, default=4)
+    ap.add_argument("--sweep-only", action="store_true",
+                    help="compression sweep: skip solvers, probe, surveyor and checkpoints")
+    ap.add_argument("--prefix", help="a,b: train on the first fraction a of the text, code the block [a,b)")
     ap.add_argument("--tag", default="")
     args = ap.parse_args()
     cfg = DenseConfig(statements_per_speaker=args.per_speaker)
-    hp = {"weight_decay": args.weight_decay, "dropout": args.dropout, "batch": args.batch, "lr": args.lr}
+    hp = {"weight_decay": args.weight_decay, "dropout": args.dropout, "batch": args.batch, "lr": args.lr,
+          "d_model": args.d_model, "layers": args.layers}
+    prefix = tuple(float(x) for x in args.prefix.split(",")) if args.prefix else None
     if args.world_seeds:
         tseeds = [int(x) for x in (args.train_seeds or args.world_seeds).split(",")]
         jobs = [(int(w), t) for w in args.world_seeds.split(",") for t in tseeds]
@@ -307,7 +394,8 @@ def main():
     log(f"device {DEVICE}; {cfg}; {hp}")
     rs = []
     for i, (w, t) in enumerate(jobs):
-        rs.append(run_seed(args.condition, w, args.steps, log, cfg, ckpt, i < args.controls, t, hp))
+        rs.append(run_seed(args.condition, w, args.steps, log, cfg, ckpt, i < args.controls, t, hp,
+                           sweep_only=args.sweep_only, prefix=prefix))
         (out / f"{name}.json").write_text(json.dumps(rs, indent=2))
         (out / f"{name}.md").write_text(summarise(args.condition, rs, args.steps) + "\n")
         (out / f"{name}.log").write_text("\n".join(lines) + "\n")

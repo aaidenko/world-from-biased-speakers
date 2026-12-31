@@ -10,7 +10,7 @@ The map world makes this measurable. The same 960,000 sentences can be described
 | Lookup table | Each stated pair's distance | 477,551 entries | about 5.2 (saves only on the second mention) | 6.96 (knows nothing) |
 | World model | 2 coordinates per town + each speaker's bias | about 4,700 numbers | 3.37 | 3.37 |
 
-(World 0, `per_speaker`. The world-model row codes each claim given the true biased distance, with the speakers' 5% noise and rounding. The lookup row is an estimate; `lm/codelength.py` will compute it exactly.)
+(World 0, `per_speaker`. The world-model row codes each claim given the true biased distance, with the speakers' 5% noise and rounding. The lookup row's training figure is a rough estimate. `lm/codelength.py` computes the other two.)
 
 The world model is 100 times smaller *and* codes the text better. It also predicts never-stated pairs, which the lookup table can't. So "language is compressed world" is literally true here. The question is whether a model trained to predict the text finds that description, and under what pressure.
 
@@ -26,7 +26,7 @@ If 4 fails, "compression produces a world model" is not supported: something els
 ## What each run measures
 
 - **World model (behaviour):** median error on never-stated pairs in a speaker's own voice, against what that speaker would say (as in the fifth run). Under 5% counts as "found the map".
-- **Code length:** bits per distance (the digit tokens and "km", summed per sentence), on the training text and on never-stated pairs. Compared against the three rows above.
+- **Code length:** bits per distance (the digit tokens and "km", summed per sentence), on the training text and on never-stated pairs. Each run computes the world-model and marginal references on the same sentences. The never-stated test pairs skew longer than training pairs, so their references are higher (about 3.9 and 7.7 bits).
 - **Memorisation gap:** training bits minus never-stated bits.
 - **Model size in practice:** parameter count, and the L2 norm of the weights at the end.
 - **Prequential code length** (a subset of runs; see below): the standard minimum-description-length measure, which counts the cost of learning as well as of coding.
