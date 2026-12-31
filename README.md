@@ -207,6 +207,31 @@ References for the surveyor test, from the same text:
 
 **Caveat, unchanged.** The bias here can be undone with one global correction. Each speaker's distortion is personal, so those distortions average out, and what's left is a shared tendency to overestimate. So this shows a small model can learn a near-exact world model from biased text alone, and can be steered to the truth by a handful of true examples. It does not yet show the model recovering a truth that the sources' consensus distorts *unevenly* across the map. That is the next test, and there is now a reliable recipe for it.
 
+## Sixth run: biases that don't cancel (the model goes well past the consensus, but not all the way to the truth)
+
+**The world.** Speakers' scale now depends on where they live: western speakers are about right, and eastern speakers overestimate by about 60%, rising smoothly across the map (`regional` in `pilot/dense.py`). People mostly talk about towns near home. So the consensus is right in the west and badly wrong in the east. The surveyor's 66 true sentences all come from the west. A model that learns one global correction from the surveyor will be right in the west and wrong in the east. The truth is still in the text: in the middle of the map, western and eastern speakers describe the same pairs, which reveals how their scales differ. The joint solver uses that and gets 2% everywhere. (It needed one fix first: with only 66 surveyor sentences among 960,000, it found the right shape but left the overall scale 26% off. It is now rescaled from the surveyor's sentences, which adds no new information.)
+
+**The runs.** Weight decay 0.3 and 1.0 × 2 worlds × 3 training seeds, 30,000 steps each, on FarmShare (about 20–30 minutes each). Runs with training seed 0 also trained the shuffled-distance control. Per-run tables are in `results/heldout_regional_wd*_w*_t*.md`.
+
+All test pairs were never stated by anyone. Surveyor's voice vs the true distance, by where the pair is (median of 6 runs; range):
+
+| | West | Middle | **East** |
+|---|---|---|---|
+| What the locals would say, averaged, no noise | 11% | 28% | 69% |
+| Text-only: majority map, one global correction from the surveyor | 3% | 18% | 55% |
+| Text-only: joint solver | 2% | 2% | 2% |
+| LM in the locals' voices, averaged | 9% (7–11) | 25% (19–25) | 64% (57–65) |
+| **LM in the surveyor's voice, weight decay 0.3** | 3% (2–6) | 6% (4–10) | **25% (13–30)** |
+| **LM in the surveyor's voice, weight decay 1.0** | 2% (2–4) | 3% (3–6) | **14% (12–22)** |
+| Shuffled-distance control | 84% | 85% | 84% |
+
+**What this shows.**
+
+1. **The model is not just applying the consensus plus a western correction.** In the east, every one of the 12 runs is well below the consensus. The best setting is a median 14% off, against 55% for the globally corrected majority map. The surveyor never said anything about the east, and every sentence the model saw about the east came from speakers who overestimate it by up to 60%. So most of the truth there comes from the model's internal map, not from its sources.
+2. **The model also knows what the sources say.** In the locals' voices it reproduces their biased distances (64% off the truth in the east, close to the 69% they actually say). It holds the sources' views and the surveyor's view at the same time, through the speaker embedding.
+3. **It does not reach the truth.** The joint solver, which knows the form of the bias, gets 2% in the east; the model gets 12–30%. Its error rises from west to east, so some of the consensus still leaks into the surveyor's voice. Stronger weight decay helps here too (median 14% vs 25%).
+4. **The probe is no evidence here.** At weight decay 1.0, the shuffled-distance control locates towns to about 8 km, better than the real model (9–17 km). Co-occurrence alone gives location. The behavioural tests are the evidence.
+
 ## Running it
 
 Requires Python 3.10+.
@@ -248,9 +273,9 @@ sbatch farmshare/sweep.sbatch  # 24 runs: 4 settings x 2 worlds x 3 training see
 
 ## Next steps
 
-1. ~~Make map-learning reliable.~~ Done: weight decay 0.3–1.0 (fifth run). Remaining: a shuffled-distance control at the higher weight decay, for the probe.
-2. Elicitation: the surveyor's voice now matches the text-only solvers (about 3%). Test how few true examples it needs (66 → 10 → 3), and whether they must be local.
-3. **Next:** use biases that don't average out (a shared bias for most speakers, or regional groups with the same distortion), so that the median claims are wrong and recovering the truth is a real test.
+1. ~~Make map-learning reliable.~~ Done: weight decay 0.3–1.0 (fifth run). The control at the higher weight decay (sixth run) probes better than the model, so the coordinate probe is dropped as evidence.
+2. Elicitation: test how few true examples the surveyor's voice needs (66 → 10 → 3), and whether surveyor sentences from the east close the gap to the joint solver.
+3. ~~Biases that don't average out.~~ Done (sixth run): the model beats the consensus in the east (14% vs 55%) but does not reach the truth (2%). **Next:** close that gap: stronger weight decay, more text, or a larger model; and check whether the error comes from the map or from the elicitation.
 4. Compare the models against the three methods above, across seeds and all three conditions.
 5. Build the hidden-laws world and repeat.
 6. Scale up model size, and compare from-scratch training with fine-tuning pretrained open models.
